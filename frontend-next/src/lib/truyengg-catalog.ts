@@ -22,9 +22,16 @@ function isBlockedGgHtml(html: string): boolean {
   return !html || /<title>[^<]*(?:Attention Required|Just a moment)/i.test(html);
 }
 
+let ggBlockedUntil = 0;
+let ggTranslateBlockedUntil = 0;
+
 async function ggHtml(path: string, search?: string): Promise<string> {
   const key = 'truyengg:html:next:v1:' + createHash('sha256').update(path + ':' + (search || '')).digest('hex');
   const cached = await cacheRead<string>(key); if (cached?.fresh) return cached.value;
+  if (Date.now() < ggBlockedUntil) {
+    if (cached) return cached.value;
+    throw new TruyenGgUnavailableError();
+  }
   const inFlight = pending.get(key); if (inFlight) return inFlight;
   const request = (async () => {
     const reqHeaders = search === undefined
@@ -42,7 +49,7 @@ async function ggHtml(path: string, search?: string): Promise<string> {
         headers: reqHeaders,
         body: reqBody,
         // cacheGet/cacheSet above already persist this response in PostgreSQL.
-        signal: AbortSignal.timeout(10000), cache: 'no-store'
+        signal: AbortSignal.timeout(5000), cache: 'no-store'
       });
       if (res.ok) html = await res.text();
     } catch {
@@ -55,7 +62,7 @@ async function ggHtml(path: string, search?: string): Promise<string> {
           method: search === undefined ? 'GET' : 'POST',
           headers: reqHeaders,
           body: reqBody,
-          timeoutMs: 12000,
+          timeoutMs: 8000,
           shouldRotate: r => !r.ok || isBlockedGgHtml(r.text()),
         });
         if (proxied.ok) html = proxied.text();
@@ -64,20 +71,30 @@ async function ggHtml(path: string, search?: string): Promise<string> {
       }
     }
 
-    if (isBlockedGgHtml(html) && search === undefined) {
+    if (isBlockedGgHtml(html) && search === undefined && Date.now() >= ggTranslateBlockedUntil) {
       const fallback = new URL(translatedOrigin + path);
       for (const [k, value] of new URLSearchParams(translatedQuery)) fallback.searchParams.set(k, value);
-      for (let attempt = 0; attempt < 3 && isBlockedGgHtml(html); attempt++) {
+      for (let attempt = 0; attempt < 2 && isBlockedGgHtml(html); attempt++) {
         try {
-          const res = await fetch(fallback, { signal: AbortSignal.timeout(15000), cache: 'no-store' });
+          const res = await fetch(fallback, { signal: AbortSignal.timeout(8000), cache: 'no-store' });
+          if (res.status === 429) {
+            // Back off so Google Translate can recover instead of hammering 429s.
+            ggTranslateBlockedUntil = Date.now() + 120_000;
+            break;
+          }
           if (res.ok) html = await res.text();
         } catch {
-          if (attempt === 2) throw new TruyenGgUnavailableError();
+          if (attempt === 1) break;
         }
       }
     }
 
-    if (isBlockedGgHtml(html)) throw new TruyenGgUnavailableError();
+    if (isBlockedGgHtml(html)) {
+      // Short circuit-breaker so uncached catalog/chapter bursts fail fast or serve stale cache.
+      ggBlockedUntil = Date.now() + 45_000;
+      throw new TruyenGgUnavailableError();
+    }
+    ggBlockedUntil = 0;
     await cacheSet(key, html, 300, 7 * 86400); return html;
   })().catch(error => {
     if (cached) return cached.value;

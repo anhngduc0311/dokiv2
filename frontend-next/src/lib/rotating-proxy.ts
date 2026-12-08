@@ -63,8 +63,29 @@ function proxyApiKey(): string {
   return process.env.PROXY_VN_API_KEY?.trim() || '';
 }
 
+/** Parse standard HTTP proxy URLs such as `http://warp:1080` or `http://user:pass@host:port`. */
+export function parseProxyUrl(raw?: string | null): ProxyEndpoint | null {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const uri = new URL(raw.trim());
+    if (uri.protocol !== 'http:') return null;
+    const host = uri.hostname;
+    const port = uri.port ? Number.parseInt(uri.port, 10) : 80;
+    if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+    const username = uri.username ? decodeURIComponent(uri.username) : undefined;
+    const password = uri.password ? decodeURIComponent(uri.password) : undefined;
+    return { host, port, ...(username ? { username, password: password || '' } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+function warpProxyEndpoint(): ProxyEndpoint | null {
+  return parseProxyUrl(process.env.WARP_PROXY_URL);
+}
+
 export function isRotatingProxyEnabled(): boolean {
-  return Boolean(proxyApiKey());
+  return Boolean(proxyApiKey() || warpProxyEndpoint());
 }
 
 /** Reset internal in-memory lease state (primarily for tests). */
@@ -156,7 +177,7 @@ async function fetchNewLease(): Promise<ProxyLease | null> {
  * Reuses the cached lease until it expires or `forceRotate` is requested outside cooldown.
  */
 export async function getRotatingProxy(forceRotate = false): Promise<ProxyLease | null> {
-  if (!isRotatingProxyEnabled()) return null;
+  if (!proxyApiKey()) return null;
   const now = Date.now();
   if (!forceRotate && currentLease && now < currentLease.expiresAt) {
     return currentLease;
@@ -412,45 +433,58 @@ function defaultShouldRotate(response: RotatingFetchResponse): boolean {
 }
 
 /**
- * Fetch a URL via the proxy.vn rotating proxy.
- * Automatically rotates the proxy IP once if the request fails or appears blocked
- * (and rotation is outside proxy.vn's cooldown window).
+ * Fetch a URL via the proxy.vn rotating proxy, with automatic fallback to
+ * Cloudflare WARP (`WARP_PROXY_URL`) when proxy.vn is unconfigured, unavailable,
+ * in rotation cooldown, or still returns a blocked response.
  */
 export async function fetchViaRotatingProxy(
   targetUrl: string,
   options: RotatingFetchOptions = {}
 ): Promise<RotatingFetchResponse> {
-  const lease = await getRotatingProxy(false);
-  if (!lease) {
-    throw new Error('Rotating proxy is not configured or unavailable');
-  }
-
   const checkRotate = options.shouldRotate || defaultShouldRotate;
-  let firstResponse: RotatingFetchResponse | undefined;
-  let firstError: unknown;
+  const warp = warpProxyEndpoint();
+  let lastResponse: RotatingFetchResponse | undefined;
+  let lastError: unknown;
 
-  try {
-    firstResponse = await requestThroughHttpProxy(targetUrl, lease.endpoint, options);
-    if (!checkRotate(firstResponse)) {
-      return firstResponse;
+  const lease = await getRotatingProxy(false);
+  if (lease) {
+    try {
+      const first = await requestThroughHttpProxy(targetUrl, lease.endpoint, options);
+      if (!checkRotate(first)) return first;
+      lastResponse = first;
+    } catch (error) {
+      lastError = error;
     }
-  } catch (error) {
-    firstError = error;
+
+    // Attempt one proxy.vn rotation if cooldown allows.
+    const rotated = await getRotatingProxy(true);
+    const changed =
+      rotated &&
+      (rotated.obtainedAt !== lease.obtainedAt ||
+        rotated.endpoint.host !== lease.endpoint.host ||
+        rotated.endpoint.port !== lease.endpoint.port ||
+        rotated.ip !== lease.ip);
+
+    if (changed) {
+      try {
+        const retried = await requestThroughHttpProxy(targetUrl, rotated.endpoint, options);
+        if (!checkRotate(retried) || !warp) return retried;
+        lastResponse = retried;
+      } catch (error) {
+        lastError = error;
+      }
+    }
   }
 
-  // Attempt one rotation if cooldown allows.
-  const rotated = await getRotatingProxy(true);
-  const changed =
-    rotated &&
-    (rotated.obtainedAt !== lease.obtainedAt ||
-      rotated.endpoint.host !== lease.endpoint.host ||
-      rotated.endpoint.port !== lease.endpoint.port ||
-      rotated.ip !== lease.ip);
-
-  if (changed) {
-    return requestThroughHttpProxy(targetUrl, rotated.endpoint, options);
+  if (warp) {
+    try {
+      return await requestThroughHttpProxy(targetUrl, warp, options);
+    } catch (error) {
+      if (lastResponse) return lastResponse;
+      throw error;
+    }
   }
 
-  if (firstResponse) return firstResponse;
-  throw firstError instanceof Error ? firstError : new Error('Rotating proxy request failed');
+  if (lastResponse) return lastResponse;
+  throw lastError instanceof Error ? lastError : new Error('Rotating proxy is not configured or unavailable');
 }

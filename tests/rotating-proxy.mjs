@@ -5,6 +5,7 @@ import zlib from 'node:zlib';
 import {
   isRotatingProxyEnabled,
   parseProxyHttp,
+  parseProxyUrl,
   parseProxyTtlSeconds,
   parseProxyCooldownSeconds,
   getRotatingProxy,
@@ -25,6 +26,16 @@ assert.deepEqual(parseProxyHttp('10.0.0.1:8080'), { host: '10.0.0.1', port: 8080
 assert.equal(parseProxyHttp('bad-value'), null);
 assert.equal(parseProxyHttp('10.0.0.1:99999'), null);
 assert.equal(parseProxyHttp(''), null);
+
+assert.deepEqual(parseProxyUrl('http://warp:1080'), { host: 'warp', port: 1080 });
+assert.deepEqual(parseProxyUrl('http://user:pw@127.0.0.1:8080'), {
+  host: '127.0.0.1',
+  port: 8080,
+  username: 'user',
+  password: 'pw',
+});
+assert.equal(parseProxyUrl('socks5://warp:1080'), null);
+assert.equal(parseProxyUrl(''), null);
 
 assert.equal(parseProxyTtlSeconds('proxy nay se die sau 1746s'), 1701);
 assert.equal(parseProxyTtlSeconds('proxy nay se die sau 40s'), 30);
@@ -94,10 +105,12 @@ const originalFetch = globalThis.fetch;
 const savedEnv = {
   PROXY_VN_API_KEY: process.env.PROXY_VN_API_KEY,
   PROXY_VN_API_URL: process.env.PROXY_VN_API_URL,
+  WARP_PROXY_URL: process.env.WARP_PROXY_URL,
 };
 
 try {
   delete process.env.PROXY_VN_API_KEY;
+  delete process.env.WARP_PROXY_URL;
   resetRotatingProxyState();
   assert.equal(isRotatingProxyEnabled(), false);
   assert.equal(await getRotatingProxy(), null);
@@ -159,13 +172,25 @@ try {
   assert.equal(apiCalls, 1, 'Cooldown must prevent immediate proxy.vn API spam');
   assert.ok(proxyRequests >= 3);
 
-  console.log('Rotating proxy parsing, leasing, cooldown, auth, and HTTP proxy checks passed');
+  // WARP_PROXY_URL works standalone when PROXY_VN_API_KEY is unset
+  delete process.env.PROXY_VN_API_KEY;
+  process.env.WARP_PROXY_URL = `http://127.0.0.1:${proxyPort}`;
+  resetRotatingProxyState();
+  assert.equal(isRotatingProxyEnabled(), true);
+  assert.equal(await getRotatingProxy(), null);
+  const warpRes = await fetchViaRotatingProxy(`http://127.0.0.1:${upstreamPort}/hello`);
+  assert.equal(warpRes.status, 200);
+  assert.equal(warpRes.text(), 'ok:GET:/hello');
+
+  console.log('Rotating proxy + WARP fallback parsing, leasing, cooldown, auth, and HTTP proxy checks passed');
 } finally {
   globalThis.fetch = originalFetch;
   if (savedEnv.PROXY_VN_API_KEY === undefined) delete process.env.PROXY_VN_API_KEY;
   else process.env.PROXY_VN_API_KEY = savedEnv.PROXY_VN_API_KEY;
   if (savedEnv.PROXY_VN_API_URL === undefined) delete process.env.PROXY_VN_API_URL;
   else process.env.PROXY_VN_API_URL = savedEnv.PROXY_VN_API_URL;
+  if (savedEnv.WARP_PROXY_URL === undefined) delete process.env.WARP_PROXY_URL;
+  else process.env.WARP_PROXY_URL = savedEnv.WARP_PROXY_URL;
   resetRotatingProxyState();
   upstream.close();
   mockProxy.close();

@@ -3,6 +3,8 @@ import { cache } from 'react';
 import { notFound } from 'next/navigation';
 import ReaderClient from './client';
 import { loadReader } from '@/lib/seo-data';
+import { findGgReference } from '@/lib/source-references';
+import { GG_ORIGIN } from '@/lib/truyengg-parser';
 import { pageMetadata, absoluteUrl, breadcrumbSchema } from '@/lib/seo';
 import { JsonLd } from '@/components/seo/json-ld';
 
@@ -28,7 +30,16 @@ export async function generateMetadata({ params }: Props) {
 export default async function ChapterPage({ params }: Props) {
   const { id } = await params;
   const { data, unavailable } = await readerPageData(id);
-  if (unavailable) return <ReaderClient key={id} chapterId={id} initialData={null} initialError="Nguồn truyện tạm thời không phản hồi. Vui lòng thử lại." />;
+  if (unavailable) {
+    const reference = await findGgReference(id, 'chapter');
+    return <ReaderClient
+      key={id}
+      chapterId={id}
+      initialData={null}
+      initialError="Nguồn truyện tạm thời không phản hồi. Vui lòng thử lại."
+      sourceUrl={reference ? new URL(reference.path, GG_ORIGIN).href : undefined}
+    />;
+  }
   if (!data) notFound();
   const path = `/chuong/${encodeURIComponent(id)}`;
   const mangaPath = `/truyen-tranh/${encodeURIComponent(data.manga.id)}`;
