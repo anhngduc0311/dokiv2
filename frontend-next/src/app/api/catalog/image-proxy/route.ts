@@ -44,23 +44,43 @@ export async function GET(req: Request) {
     let contentType = 'image/jpeg';
     let imageBuffer: Buffer | null = null;
     let lastStatus = 502;
+    const preferProxyFirst = Boolean(mangaDexUrl && !relayImage && isRotatingProxyEnabled());
 
-    try {
-      const res = await fetch(relayImage ? proxy + '/image?url=' + encodeURIComponent(targetUrl) : targetUrl, {
-        cache: 'no-store',
-        signal: AbortSignal.timeout(12000),
-        headers: requestHeaders
-      });
-      lastStatus = res.status;
-      if (res.ok) {
-        contentType = res.headers.get('content-type') || 'image/jpeg';
-        imageBuffer = Buffer.from(await res.arrayBuffer());
+    if (preferProxyFirst) {
+      try {
+        const proxied = await fetchViaRotatingProxy(targetUrl, {
+          headers: requestHeaders,
+          timeoutMs: 12000,
+          maxBytes: 24 * 1024 * 1024,
+        });
+        lastStatus = proxied.status;
+        if (proxied.ok) {
+          contentType = proxied.headers['content-type'] || 'image/jpeg';
+          imageBuffer = proxied.body;
+        }
+      } catch {
+        lastStatus = 502;
       }
-    } catch {
-      lastStatus = 502;
     }
 
-    if (!imageBuffer && isRotatingProxyEnabled() && (lastStatus === 403 || lastStatus === 429 || lastStatus >= 500)) {
+    if (!imageBuffer) {
+      try {
+        const res = await fetch(relayImage ? proxy + '/image?url=' + encodeURIComponent(targetUrl) : targetUrl, {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(preferProxyFirst ? 5000 : 8000),
+          headers: requestHeaders
+        });
+        lastStatus = res.status;
+        if (res.ok) {
+          contentType = res.headers.get('content-type') || 'image/jpeg';
+          imageBuffer = Buffer.from(await res.arrayBuffer());
+        }
+      } catch {
+        lastStatus = 502;
+      }
+    }
+
+    if (!imageBuffer && !preferProxyFirst && isRotatingProxyEnabled() && (lastStatus === 403 || lastStatus === 429 || lastStatus >= 500)) {
       const proxied = await fetchViaRotatingProxy(targetUrl, {
         headers: requestHeaders,
         timeoutMs: 12000,
