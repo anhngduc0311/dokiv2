@@ -1,10 +1,11 @@
+import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
+import { googleClientId, googleNonceCookie, googleNonceOptions } from '@/lib/google-sign-in';
 
 export async function GET() {
-  const clientId =
-    process.env.GOOGLE_CLIENT_ID ||
-    process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ||
-    '269100522556-hlqf9sooeon60u7jaqnfr3lp8b06s6vl.apps.googleusercontent.com';
-
-  return NextResponse.json({ clientId });
+  const clientId = googleClientId();
+  const nonce = clientId ? randomBytes(32).toString('base64url') : '';
+  const response = NextResponse.json({ clientId, nonce }, { headers: { 'Cache-Control': 'no-store' } });
+  if (nonce) response.cookies.set(googleNonceCookie, nonce, { ...googleNonceOptions, maxAge: 900 });
+  return response;
 }

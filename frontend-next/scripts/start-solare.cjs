@@ -162,11 +162,14 @@ async function main() {
   const siteTls = prepareSiteTls();
   const appUrl = siteTls ? `https://${siteDomain}` : previousUrl;
   const secrets = getSecrets();
+  const googleConfig = path.join(root, 'dokitruyen-google-client-id.txt');
+  const googleClientId = fs.existsSync(googleConfig) ? fs.readFileSync(googleConfig, 'utf8').trim() : '';
   const env = {
     ...process.env,
     NEXT_TELEMETRY_DISABLED: '1',
     NEXT_PUBLIC_SITE_URL: appUrl,
     NEXT_PUBLIC_APP_URL: appUrl,
+    GOOGLE_CLIENT_ID: googleClientId || process.env.GOOGLE_CLIENT_ID || '',
     DATABASE_DRIVER: 'postgres',
     DATABASE_URL: `postgresql://dokitruyen:${secrets.database}@127.0.0.1:${dbPort}/postgres`,
     JWT_KEY: secrets.jwt,

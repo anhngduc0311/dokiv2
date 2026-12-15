@@ -183,6 +183,9 @@ export async function ensureDbInitialized() {
       );
     `;
 
+    await sql`ALTER TABLE "Users" ADD COLUMN IF NOT EXISTS "GoogleSubject" text`;
+    await sql`CREATE UNIQUE INDEX IF NOT EXISTS "Users_GoogleSubject_key" ON "Users" ("GoogleSubject")`;
+
     // 2. Ensure default administrator user
     const adminEmail = (process.env.ADMIN_EMAIL || 'admin@dokitruyen.com').trim().toLowerCase();
     const adminPassword = process.env.ADMIN_PASSWORD || 'Admin@DokiTruyen2026!';

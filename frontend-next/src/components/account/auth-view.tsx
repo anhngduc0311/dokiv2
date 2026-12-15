@@ -1,11 +1,11 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import Script from 'next/script';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useStore } from '../../contexts/store-context';
-import { setStoredToken, message } from '../../lib/utils';
+import { message } from '../../lib/utils';
 import { Icon } from '../ui/icon';
 
 export interface AuthViewProps {
@@ -23,50 +23,29 @@ export function AuthView({ isRegister = false }: AuthViewProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [googleClientId, setGoogleClientId] = useState('');
+  const [googleConfig, setGoogleConfig] = useState<{ clientId: string; nonce: string } | null>(null);
   const [googleReady, setGoogleReady] = useState(false);
 
-  const returnUrl = searchParams.get('returnUrl') || '/';
+  const nextPath = searchParams.get('returnUrl') || '/';
+  const returnUrl = /^\/(?![/\\])/.test(nextPath) && !nextPath.includes('\\') ? nextPath : '/';
 
-  // Load Google config and handle URL query tokens
   useEffect(() => {
-    const errParam = searchParams.get('error');
-    if (errParam) setError(errParam);
-
-    const tokenParam = searchParams.get('token');
-    if (tokenParam) {
-      setStoredToken(tokenParam);
-      setBusy(true);
-      void store
-        .restore()
-        .then(() => {
-          store.notify('Đăng nhập Google thành công!');
-          router.push(returnUrl);
-        })
-        .catch(e => {
-          setError(message(e));
-        })
-        .finally(() => {
-          setBusy(false);
-        });
-    } else {
-      void store.ensureRestored().then(user => {
-        if (user && !errParam) {
-          router.push(returnUrl);
-        }
-      });
-    }
-
-    void store.getGoogleConfig().then(res => {
-      if (res?.clientId) {
-        setGoogleClientId(res.clientId);
-      }
-    }).catch(() => {});
+    const errorParam = searchParams.get('error');
+    if (errorParam) setError(errorParam);
+    void store.ensureRestored().then(user => {
+      if (user && !errorParam) router.push(returnUrl);
+    });
   }, [searchParams]);
+
+  useEffect(() => {
+    void store.getGoogleConfig().then(config => {
+      if (config.clientId && config.nonce) setGoogleConfig(config);
+    }).catch(() => {});
+  }, [store.getGoogleConfig]);
 
   // Google GSI button rendering
   useEffect(() => {
-    if (!googleClientId || !googleReady) return;
+    if (!googleConfig || !googleReady) return;
 
     const renderBtn = () => {
       const el = document.getElementById('google-btn-container');
@@ -82,7 +61,8 @@ export function AuthView({ isRegister = false }: AuthViewProps) {
 
       try {
         w.google.accounts.id.initialize({
-          client_id: googleClientId,
+          client_id: googleConfig.clientId,
+          nonce: googleConfig.nonce,
           callback: (res: any) => {
             if (res?.credential) {
               void handleGoogleCredential(res.credential);
@@ -106,7 +86,7 @@ export function AuthView({ isRegister = false }: AuthViewProps) {
 
     const timer = setTimeout(renderBtn, 100);
     return () => clearTimeout(timer);
-  }, [googleClientId, googleReady, isRegister, store.settings.theme]);
+  }, [googleConfig, googleReady, isRegister, returnUrl, store.settings.theme]);
 
   const handleGoogleCredential = async (credential: string) => {
     setBusy(true);
@@ -120,38 +100,6 @@ export function AuthView({ isRegister = false }: AuthViewProps) {
     } finally {
       setBusy(false);
     }
-  };
-
-  const redirectToGoogleOAuth = () => {
-    window.location.href = `/api/auth/google/login?returnUrl=${encodeURIComponent(returnUrl)}`;
-  };
-
-  const loginWithGoogle = () => {
-    setBusy(true);
-    setError('');
-    const w = window as any;
-    if (googleClientId && w.google?.accounts?.id) {
-      try {
-        w.google.accounts.id.initialize({
-          client_id: googleClientId,
-          callback: (res: any) => {
-            if (res?.credential) {
-              void handleGoogleCredential(res.credential);
-            }
-          }
-        });
-        w.google.accounts.id.prompt((notification: any) => {
-          if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
-            redirectToGoogleOAuth();
-          }
-        });
-        return;
-      } catch {
-        redirectToGoogleOAuth();
-        return;
-      }
-    }
-    redirectToGoogleOAuth();
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -177,7 +125,12 @@ export function AuthView({ isRegister = false }: AuthViewProps) {
 
   return (
     <div className="auth-wrap">
-      <Script src="https://accounts.google.com/gsi/client" strategy="afterInteractive" onReady={() => setGoogleReady(true)} />
+      {googleConfig && <Script
+        src="https://accounts.google.com/gsi/client"
+        strategy="afterInteractive"
+        onReady={() => setGoogleReady(true)}
+        onError={() => setError('Không tải được nút đăng nhập Google. Vui lòng tải lại trang.')}
+      />}
       <section className="auth-panel glass-panel">
         <Link href="/" className="brand auth-brand" aria-label="DokiTruyen - Trang chủ">
           <img
@@ -199,40 +152,14 @@ export function AuthView({ isRegister = false }: AuthViewProps) {
             : 'Đăng nhập để đồng bộ truyện theo dõi và lịch sử đọc trên mọi thiết bị.'}
         </p>
 
-        {/* GOOGLE SIGN-IN BUTTON SECTION */}
-        <div className="google-auth-section">
-          <div id="google-btn-container" className="gsi-slot"></div>
-          <button
-            type="button"
-            className="btn-google-login"
-            onClick={loginWithGoogle}
-            disabled={busy}
-          >
-            <svg className="google-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-              <path
-                fill="#4285F4"
-                d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-              />
-              <path
-                fill="#34A853"
-                d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-              />
-              <path
-                fill="#FBBC05"
-                d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-              />
-              <path
-                fill="#EA4335"
-                d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-              />
-            </svg>
-            <span>{isRegister ? 'Đăng ký nhanh bằng Google' : 'Đăng nhập bằng Google'}</span>
-          </button>
-        </div>
-
-        <div className="auth-divider">
-          <span>hoặc sử dụng email</span>
-        </div>
+        {googleConfig && <>
+          <div className="google-auth-section">
+            <div id="google-btn-container" className="gsi-slot" />
+          </div>
+          <div className="auth-divider">
+            <span>hoặc sử dụng email</span>
+          </div>
+        </>}
 
         <form className="auth-form" onSubmit={submit}>
           {isRegister && (

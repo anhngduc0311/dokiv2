@@ -1,128 +1,69 @@
-import { NextResponse } from 'next/server';
-import { sql, ensureDbInitialized } from '@/lib/db';
+import { randomUUID } from 'node:crypto';
+import { OAuth2Client } from 'google-auth-library';
+import { NextRequest, NextResponse } from 'next/server';
 import { createSession } from '@/lib/auth';
-import { v4 as uuidv4 } from 'uuid';
+import { sql, ensureDbInitialized } from '@/lib/db';
+import { googleClientId, googleNonceCookie, googleNonceOptions } from '@/lib/google-sign-in';
+import { SITE_URL } from '@/lib/seo';
 
-const GOOGLE_CLIENT_ID =
-  process.env.GOOGLE_CLIENT_ID ||
-  process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ||
-  '269100522556-hlqf9sooeon60u7jaqnfr3lp8b06s6vl.apps.googleusercontent.com';
-const GOOGLE_CLIENT_SECRET =
-  process.env.GOOGLE_CLIENT_SECRET || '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';
+const google = new OAuth2Client();
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const clientId = googleClientId();
+  if (!clientId) return NextResponse.json({ message: 'Đăng nhập Google chưa được cấu hình.' }, { status: 503 });
+  const nonce = req.cookies.get(googleNonceCookie)?.value;
+  if (!nonce || req.headers.get('origin') !== SITE_URL) {
+    return NextResponse.json({ message: 'Phiên đăng nhập Google đã hết hạn. Hãy tải lại trang.' }, { status: 403 });
+  }
+
+  const body = await req.json().catch(() => null);
+  const credential = body?.credential || body?.Credential;
+  if (typeof credential !== 'string' || credential.length > 8192) {
+    return NextResponse.json({ message: 'Thông tin đăng nhập Google không hợp lệ.' }, { status: 400 });
+  }
+  const ticket = await google.verifyIdToken({ idToken: credential, audience: clientId }).catch(() => null);
+  const profile = ticket?.getPayload();
+  const email = profile?.email?.trim().toLowerCase();
+  if (!profile?.sub || profile.nonce !== nonce || profile.email_verified !== true || !email || email.length > 254) {
+    return NextResponse.json({ message: 'Không xác thực được tài khoản Google. Hãy tải lại trang và thử lại.' }, { status: 401 });
+  }
+
   try {
     await ensureDbInitialized();
-    const body = await req.json();
-    const credential = body.Credential || body.credential;
-    const code = body.Code || body.code;
-    const redirectUri = body.RedirectUri || body.redirectUri || '';
-
-    let email = '';
-    let name = '';
-
-    // 1. GSI ID Token
-    if (credential) {
-      try {
-        const verifyRes = await fetch(
-          `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential.trim())}`
-        );
-        if (verifyRes.ok) {
-          const info = await verifyRes.json();
-          if (info.aud === GOOGLE_CLIENT_ID && info.email_verified === 'true') {
-            email = info.email;
-            name = info.name || '';
-          }
+    const subject = profile.sub;
+    const name = profile.name?.trim().slice(0, 60) || email.split('@')[0].slice(0, 60);
+    let [user] = await sql`SELECT * FROM "Users" WHERE "GoogleSubject" = ${subject} LIMIT 1`;
+    if (!user) {
+      const [existing] = await sql`SELECT * FROM "Users" WHERE "Email" = ${email} LIMIT 1`;
+      if (existing?.IsBanned) return NextResponse.json({ message: 'Tài khoản của bạn đã bị tạm khóa.' }, { status: 403 });
+      const googleOwnsEmail = email.endsWith('@gmail.com') || Boolean(profile.hd);
+      if (existing && !existing.GoogleSubject && existing.Role === 'reader' && googleOwnsEmail) {
+        [user] = await sql`UPDATE "Users" SET "GoogleSubject" = ${subject}
+          WHERE "Id" = ${existing.Id} AND "GoogleSubject" IS NULL AND "Role" = 'reader' AND NOT "IsBanned"
+          RETURNING *`;
+      } else if (!existing) {
+        [user] = await sql`INSERT INTO "Users" ("Id", "Email", "Name", "PasswordHash", "GoogleSubject", "Role", "Coins", "CreatedAt")
+          VALUES (${randomUUID()}, ${email}, ${name}, '', ${subject}, 'reader', 0, CURRENT_TIMESTAMP)
+          ON CONFLICT DO NOTHING RETURNING *`;
+        if (user) {
+          await sql`INSERT INTO "Notifications" ("Id", "UserId", "ActorName", "MangaTitle", "Type", "Message", "CreatedAt")
+            VALUES (${randomUUID()}, ${user.Id}, 'DokiTruyen', 'Hệ thống DokiTruyen', 'welcome',
+            ${'Chào mừng ' + name + ' đã đến với DokiTruyen!'}, CURRENT_TIMESTAMP)`.catch(() => {});
         }
-      } catch {}
-    } else if (code) {
-      // 2. Auth Code Exchange
-      try {
-        const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({
-            code: code.trim(),
-            client_id: GOOGLE_CLIENT_ID,
-            client_secret: GOOGLE_CLIENT_SECRET,
-            redirect_uri: redirectUri,
-            grant_type: 'authorization_code'
-          })
-        });
-
-        if (tokenRes.ok) {
-          const tokenData = await tokenRes.json();
-          const accessToken = tokenData.access_token;
-          if (accessToken) {
-            const userRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-              headers: { Authorization: `Bearer ${accessToken}` }
-            });
-            if (userRes.ok) {
-              const userInfo = await userRes.json();
-              if (userInfo.email_verified === true) {
-                email = userInfo.email;
-                name = userInfo.name || '';
-              }
-            }
-          }
-        }
-      } catch {}
-    }
-
-    if (!email) {
-      return NextResponse.json({ message: 'Không thể xác thực thông tin đăng nhập Google.' }, { status: 400 });
-    }
-
-    email = email.trim().toLowerCase();
-    const existing = await sql`SELECT * FROM "Users" WHERE "Email" = ${email} LIMIT 1;`;
-
-    let user: any;
-    if (existing && existing.length > 0) {
-      user = existing[0];
-      if (user.IsBanned) {
-        return NextResponse.json({ message: 'Tài khoản của bạn đã bị tạm khóa.' }, { status: 403 });
       }
-    } else {
-      const displayName = name.trim() || email.split('@')[0];
-      const userId = uuidv4();
-      await sql`
-        INSERT INTO "Users" ("Id", "Email", "Name", "PasswordHash", "Role", "Coins", "CreatedAt")
-        VALUES (${userId}, ${email}, ${displayName}, '', 'reader', 0, CURRENT_TIMESTAMP);
-      `;
-      user = {
-        Id: userId,
-        Email: email,
-        Name: displayName,
-        Role: 'reader',
-        Coins: 0,
-        PasswordHash: '',
-        IsBanned: false
-      };
-
-      try {
-        await sql`
-          INSERT INTO "Notifications" ("Id", "UserId", "ActorName", "MangaTitle", "Type", "Message", "CreatedAt")
-          VALUES (
-            ${uuidv4()}, ${userId}, 'DokiTruyen', 'Hệ thống DokiTruyen', 'welcome',
-            ${'Chào mừng ' + displayName + ' đã đến với DokiTruyen! Chúc bạn có những phút giây đọc truyện thật vui vẻ 🎉'},
-            CURRENT_TIMESTAMP
-          );
-        `;
-      } catch {}
+      if (!user) [user] = await sql`SELECT * FROM "Users" WHERE "GoogleSubject" = ${subject} LIMIT 1`;
+      if (!user) return NextResponse.json({ message: 'Email này đã có tài khoản. Hãy dùng phương thức đăng nhập ban đầu.' }, { status: 409 });
     }
 
-    const session = createSession({
-      id: user.Id,
-      email: user.Email,
-      name: user.Name,
-      role: user.Role,
-      coins: Number(user.Coins || 0),
-      isBanned: user.IsBanned,
-      passwordHash: user.PasswordHash
-    });
-
-    return NextResponse.json(session);
-  } catch (err: any) {
-    return NextResponse.json({ message: err.message || 'Lỗi xác thực Google.' }, { status: 500 });
+    if (user.IsBanned) return NextResponse.json({ message: 'Tài khoản của bạn đã bị tạm khóa.' }, { status: 403 });
+    const response = NextResponse.json(createSession({
+      id: user.Id, email: user.Email, name: user.Name, role: user.Role,
+      coins: Number(user.Coins || 0), passwordHash: user.PasswordHash,
+    }), { headers: { 'Cache-Control': 'no-store' } });
+    response.cookies.set(googleNonceCookie, '', { ...googleNonceOptions, maxAge: 0 });
+    return response;
+  } catch (error) {
+    console.error('Google sign-in could not create a session', error instanceof Error ? error.name : 'UnknownError');
+    return NextResponse.json({ message: 'Chưa thể hoàn tất đăng nhập Google. Vui lòng thử lại.' }, { status: 500 });
   }
 }

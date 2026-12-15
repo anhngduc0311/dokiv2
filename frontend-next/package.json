@@ -19,6 +19,7 @@
     "bcryptjs": "^3.0.3",
     "cheerio": "^1.2.0",
     "embedded-postgres": "18.7.0-beta.19",
+    "google-auth-library": "11.4.1",
     "ioredis": "6.0.0",
     "jsonwebtoken": "^9.0.3",
     "jszip": "^3.10.1",

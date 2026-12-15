@@ -20,9 +20,9 @@ export interface StoreContextType {
   ensureRestored: () => Promise<User | null>;
   restore: () => Promise<User | null>;
   login: (email: string, password: string, name?: string) => Promise<void>;
-  loginWithGoogle: (credential?: string, code?: string, redirectUri?: string) => Promise<void>;
+  loginWithGoogle: (credential: string) => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string, confirmPassword: string) => Promise<void>;
-  getGoogleConfig: () => Promise<{ clientId: string }>;
+  getGoogleConfig: () => Promise<{ clientId: string; nonce: string }>;
   logout: () => void;
   loadNotifications: () => Promise<void>;
   markNotificationRead: (id: string) => Promise<void>;
@@ -167,11 +167,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const loginWithGoogle = useCallback(
-    async (credential?: string, code?: string, redirectUri?: string) => {
+    async (credential: string) => {
       const s = await api.request<{ token: string; user: User }>('/auth/google', 'POST', {
-        credential,
-        code,
-        redirectUri
+        credential
       });
       setStoredToken(s.token, s.user);
       setUser(s.user);
@@ -193,17 +191,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const getGoogleConfig = useCallback(async () => {
-    try {
-      const res = await api.request<{ clientId: string }>('/auth/google/config');
-      if (res?.clientId) return res;
-    } catch {}
-    return {
-      clientId:
-        process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ||
-        '269100522556-hlqf9sooeon60u7jaqnfr3lp8b06s6vl.apps.googleusercontent.com'
-    };
-  }, []);
+  const getGoogleConfig = useCallback(() => api.request<{ clientId: string; nonce: string }>('/auth/google/config'), []);
 
   const logout = useCallback(() => {
     clearStoredAuth();
