@@ -3,6 +3,7 @@ import { cache } from 'react';
 import { notFound } from 'next/navigation';
 import ReaderClient from './client';
 import { loadReader } from '@/lib/seo-data';
+import { logReaderSourceFailure } from '@/lib/reader-logging';
 import { findGgReference } from '@/lib/source-references';
 import { GG_ORIGIN } from '@/lib/truyengg-parser';
 import { pageMetadata, absoluteUrl, breadcrumbSchema } from '@/lib/seo';
@@ -13,7 +14,7 @@ type Props = { params: Promise<{ id: string }> };
 const readerPageData = cache(async (id: string) => {
   try { return { data: await loadReader(id), unavailable: false }; }
   catch (error) {
-    console.error('Reader source unavailable', id, error);
+    logReaderSourceFailure(id, error);
     return { data: null, unavailable: true };
   }
 });

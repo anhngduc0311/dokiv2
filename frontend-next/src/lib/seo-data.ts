@@ -7,7 +7,7 @@ export const loadManga = cache((id: string) => validId(id) ? getMangaDetail(id) 
 export const loadReader = cache(async (id: string) => {
   if (!validId(id)) return null;
   const reader = await getChapterReader(id);
-  if (!reader || !await loadManga(reader.manga.id)) return null;
+  if (!reader || (reader.manga.source !== 'truyengg' && !await loadManga(reader.manga.id))) return null;
   return { ...reader, externalUrl: reader.externalUrl || null, manga: toManga(reader.manga),
     chapter: { ...reader.chapter, group: reader.chapter.group || '' },
     navigation: reader.navigation.map(chapter => ({ ...chapter, group: chapter.group || '' })) };

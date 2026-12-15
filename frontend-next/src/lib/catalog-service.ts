@@ -529,15 +529,20 @@ export async function getChapterReader(chapterId: string): Promise<ReaderData | 
     const part = parts.find(item => item.sourceId === (nativeRef?.mangaId || linkedSource));
     if (!part) return null;
     const [reader, manga, navigation] = await Promise.all([
-      getGgReader(chapterId, part.sourceId), getMangaDetail(ref.mangaId), canonicalChapterFeed(ref.mangaId, 'vi')
+      getGgReader(chapterId, part.sourceId), getMangaDetail(ref.mangaId), canonicalChapterFeed(ref.mangaId, 'vi').catch(() => [])
     ]);
     if (!reader || !manga) return null;
-    const chapter = navigation.find(item => item.id === chapterId)
+    const chapters = navigation.length ? navigation
+      : sourceChapterAliases(ref.mangaId, reader.navigation, ggId, part.offset, part.label);
+    const chapter = chapters.find(item => item.id === chapterId)
       || sourceChapterAliases(ref.mangaId, [reader.chapter], ggId, part.offset, part.label)[0];
-    return { ...reader, chapter, manga, navigation: readerNavigation(navigation, chapter) };
+    return { ...reader, chapter, manga, navigation: readerNavigation(chapters, chapter) };
   }
   const gg = await getGgReader(chapterId);
-  if (gg) return gg;
+  if (gg) {
+    const [manga] = await sql`SELECT "IsHidden", "IsDraft" FROM "Mangas" WHERE "Id" = ${gg.manga.id} LIMIT 1`;
+    return manga?.IsHidden || manga?.IsDraft ? null : gg;
+  }
   await ensureDbInitialized();
 
   // Try DB chapter

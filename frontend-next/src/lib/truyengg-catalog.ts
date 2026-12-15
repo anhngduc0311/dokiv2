@@ -8,8 +8,8 @@ import type { MangaCard, ReaderData, ChapterCard } from './catalog-service';
 import type { GgGrid, GgReference } from './truyengg-parser';
 
 export class TruyenGgUnavailableError extends Error {
-  constructor() {
-    super('DokiTruyen hiện chưa lấy được danh sách truyện từ TruyenGG.');
+  constructor(message = 'DokiTruyen hiện chưa lấy được danh sách truyện từ TruyenGG.') {
+    super(message);
   }
 }
 
@@ -22,16 +22,21 @@ function isBlockedGgHtml(html: string): boolean {
   return !html || /<title>[^<]*(?:Attention Required|Just a moment)/i.test(html);
 }
 
-let ggBlockedUntil = 0;
+const blockedUntil = new Map<string, number>();
+let ggRateLimitedUntil = 0;
 let ggTranslateBlockedUntil = 0;
 
-async function ggHtml(path: string, search?: string): Promise<string> {
+async function ggHtml(path: string, search?: string, validate?: (html: string) => boolean): Promise<string> {
   const key = 'truyengg:html:next:v1:' + createHash('sha256').update(path + ':' + (search || '')).digest('hex');
-  const cached = await cacheRead<string>(key); if (cached?.fresh) return cached.value;
-  if (Date.now() < ggBlockedUntil) {
+  const isUsable = (html: string) => !isBlockedGgHtml(html) && (!validate || validate(html));
+  const entry = await cacheRead<string>(key);
+  const cached = entry && isUsable(entry.value) ? entry : null;
+  if (cached?.fresh) return cached.value;
+  if (Date.now() < Math.max(ggRateLimitedUntil, blockedUntil.get(key) ?? 0)) {
     if (cached) return cached.value;
     throw new TruyenGgUnavailableError();
   }
+  blockedUntil.delete(key);
   const inFlight = pending.get(key); if (inFlight) return inFlight;
   const request = (async () => {
     const reqHeaders = search === undefined
@@ -43,6 +48,7 @@ async function ggHtml(path: string, search?: string): Promise<string> {
       : GG_ORIGIN + path;
 
     let html = '';
+    let rateLimited = false;
     try {
       const res = await fetch(target, {
         method: search === undefined ? 'GET' : 'POST',
@@ -51,12 +57,16 @@ async function ggHtml(path: string, search?: string): Promise<string> {
         // cacheGet/cacheSet above already persist this response in PostgreSQL.
         signal: AbortSignal.timeout(5000), cache: 'no-store'
       });
+      if (res.status === 429) {
+        ggRateLimitedUntil = Date.now() + 45_000;
+        rateLimited = true;
+      }
       if (res.ok) html = await res.text();
     } catch {
       // Fall through to rotating proxy / translate fallback.
     }
 
-    if (isBlockedGgHtml(html) && isRotatingProxyEnabled()) {
+    if (!rateLimited && isBlockedGgHtml(html) && isRotatingProxyEnabled()) {
       try {
         const proxied = await fetchViaRotatingProxy(GG_ORIGIN + path, {
           method: search === undefined ? 'GET' : 'POST',
@@ -71,7 +81,7 @@ async function ggHtml(path: string, search?: string): Promise<string> {
       }
     }
 
-    if (isBlockedGgHtml(html) && search === undefined && Date.now() >= ggTranslateBlockedUntil) {
+    if (!rateLimited && isBlockedGgHtml(html) && search === undefined && Date.now() >= ggTranslateBlockedUntil) {
       const fallback = new URL(translatedOrigin + path);
       for (const [k, value] of new URLSearchParams(translatedQuery)) fallback.searchParams.set(k, value);
       for (let attempt = 0; attempt < 2 && isBlockedGgHtml(html); attempt++) {
@@ -89,13 +99,14 @@ async function ggHtml(path: string, search?: string): Promise<string> {
       }
     }
 
-    if (isBlockedGgHtml(html)) {
-      // Short circuit-breaker so uncached catalog/chapter bursts fail fast or serve stale cache.
-      ggBlockedUntil = Date.now() + 45_000;
+    if (!isUsable(html)) {
+      // Back off only the failed request so one broken chapter does not block other pages.
+      if (blockedUntil.size >= 512) blockedUntil.delete(blockedUntil.keys().next().value!);
+      blockedUntil.set(key, Date.now() + 45_000);
       throw new TruyenGgUnavailableError();
     }
-    ggBlockedUntil = 0;
-    await cacheSet(key, html, 300, 7 * 86400); return html;
+    await cacheSet(key, html, 300, 7 * 86400);
+    return html;
   })().catch(error => {
     if (cached) return cached.value;
     throw error;
@@ -223,15 +234,39 @@ export async function getGgChapters(id: string, ascending = false) {
   const items = ascending ? [...detail.chapters].reverse() : detail.chapters;
   return { items, total: items.length, page: 1, pageSize: Math.max(1, items.length) };
 }
+const readerRequests = new Map<string, Promise<ReaderData>>();
+
 export async function getGgReader(id: string, sourceMangaId?: string): Promise<ReaderData | null> {
   const ref = await findGgReference(id, 'chapter'); if (!ref) return null;
-  const [detail, html] = await Promise.all([getGgDetail(sourceMangaId || ref.mangaId), ggHtml(ref.path)]);
-  if (!detail) throw new Error('Không tìm thấy truyện TruyenGG.');
-  const pages = parseGgReaderPages(html);
-  if (!pages.length) throw new Error('TruyenGG chưa cung cấp ảnh cho chương này.');
-  const chapter = detail.chapters.find(c => c.id === (sourceMangaId ? ggId('truyengg:chap:' + ref.path) : id));
-  if (!chapter) throw new Error('Chương không còn trong danh sách TruyenGG.');
-  return { chapter, manga: detail.manga, pages, dataSaverPages: pages, externalUrl: null, navigation: [...detail.chapters].reverse() };
+  const mangaId = sourceMangaId || ref.mangaId;
+  const key = `reader:gg:v1:${id}:${mangaId}:${ref.path}`;
+  const cached = await cacheRead<ReaderData>(key);
+  if (cached?.fresh) return cached.value;
+  const pendingReader = readerRequests.get(key);
+  if (pendingReader) return pendingReader;
+
+  const request = (async () => {
+    try {
+      const [detail, html] = await Promise.all([
+        getGgDetail(mangaId),
+        ggHtml(ref.path, undefined, html => parseGgReaderPages(html).length > 0),
+      ]);
+      if (!detail) throw new TruyenGgUnavailableError('Không tìm thấy truyện TruyenGG.');
+      const chapterId = sourceMangaId ? ggId('truyengg:chap:' + ref.path) : id;
+      const chapter = detail.chapters.find(item => item.id === chapterId);
+      if (!chapter) throw new TruyenGgUnavailableError('Chương không còn trong danh sách TruyenGG.');
+      const pages = parseGgReaderPages(html);
+      const reader = { chapter, manga: detail.manga, pages, dataSaverPages: pages,
+        externalUrl: null, navigation: [...detail.chapters].reverse() };
+      await cacheSet(key, reader, 300, 86400);
+      return reader;
+    } catch (error) {
+      if (cached && error instanceof TruyenGgUnavailableError) return cached.value;
+      throw error;
+    }
+  })();
+  readerRequests.set(key, request);
+  try { return await request; } finally { readerRequests.delete(key); }
 }
 
 // Title suggestions do not invent chapters. Callers verify the full detail before linking catalogs.

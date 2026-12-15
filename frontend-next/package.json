@@ -8,7 +8,7 @@
     "build:standalone": "next build && node scripts/prepare-standalone.mjs && npm run build:worker",
     "start": "next start",
     "lint": "eslint .",
-    "build:worker": "esbuild src/worker.ts --bundle --platform=node --target=node24 --format=cjs --external:domutils --external:entities --outfile=.next/worker.cjs",
+    "build:worker": "esbuild src/worker.ts --bundle --platform=node --target=node22 --format=cjs --outfile=.next/worker.cjs",
     "package:cpanel": "node scripts/package-cpanel.mjs"
   },
   "dependencies": {
@@ -18,10 +18,11 @@
     "@types/uuid": "^10.0.0",
     "bcryptjs": "^3.0.3",
     "cheerio": "^1.2.0",
+    "embedded-postgres": "18.7.0-beta.19",
     "ioredis": "6.0.0",
     "jsonwebtoken": "^9.0.3",
     "jszip": "^3.10.1",
-    "next": "latest",
+    "next": "16.4.5",
     "pg": "^8.23.1",
     "react": "latest",
     "react-dom": "latest",

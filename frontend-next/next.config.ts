@@ -1,6 +1,7 @@
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
+  experimental: { cpus: 1 },
   output: 'standalone',
   // Bundle the pure-JavaScript driver; Windows builds cannot create its external junction.
   transpilePackages: ['pg'],
