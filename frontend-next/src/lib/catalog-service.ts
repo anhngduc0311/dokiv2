@@ -166,10 +166,15 @@ export async function searchCatalog(params: CatalogFilters, forceRefresh = false
   const ids = result.items.filter(item => item.source !== 'truyengg').map(item => item.id);
   if (!ids.length) return result;
   if (forceRefresh) {
-    // Workers refresh already matched sources; card requests never crawl per story.
+    // Workers refresh already matched or verified sources; card requests never crawl per story.
     const linked = await sql.query('SELECT "MangaId" FROM "MangaChapterSources" WHERE "MangaId" = ANY($1::uuid[])', [ids]).catch(() => []);
-    for (const row of linked) {
-      await canonicalChapterFeed(row.MangaId, 'vi').catch(() => undefined);
+    const toRefresh = new Set<string>();
+    for (const row of linked) toRefresh.add(String(row.MangaId));
+    for (const id of ids) {
+      if (verifiedChapterSourcePath(id)) toRefresh.add(id);
+    }
+    for (const mangaId of toRefresh) {
+      await canonicalChapterFeed(mangaId, 'vi').catch(() => undefined);
     }
   }
   // Overlay after reading the page cache so opening a story also updates cached cards.

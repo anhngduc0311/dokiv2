@@ -204,6 +204,10 @@ export async function enrichMangaDexCards(items: MangaCard[], language = 'vi') {
             language: c.attributes?.translatedLanguage || language,
             publishedAt: c.attributes?.readableAt || c.attributes?.publishAt || c.attributes?.createdAt || '', pagesCount: c.attributes?.pages || 0
           }));
+          if (manga.chapters.length && !manga.chaptersCount) {
+            const latest = Math.max(...manga.chapters.map(c => c.number), manga.chapters.length);
+            manga.chaptersCount = manga.totalChapters = latest;
+          }
         }));
       }
     })()
