@@ -217,6 +217,19 @@ export async function searchCatalog(params: CatalogFilters, forceRefresh = false
 async function loadUniqueCatalog(params: CatalogFilters): Promise<CatalogPage> {
   const { page, pageSize, offset } = catalogPagination(params.page, params.pageSize);
   const { page: _page, pageSize: _size, ...criteria } = params;
+  // Deep page jumps (e.g. page 543) must query the target window directly instead of crawling pages 1..N.
+  if (offset + pageSize > 250) {
+    const batch = await searchRawCatalog({ ...criteria, page, pageSize });
+    let items = deduplicateCatalogItems(
+      batch.items.filter(item => item.source !== 'truyengg' || item.chapters.length > 0)
+    );
+    if (items.length < pageSize && offset + batch.items.length < batch.total) {
+      const next = await searchRawCatalog({ ...criteria, page: page + 1, pageSize });
+      const extra = next.items.filter(item => item.source !== 'truyengg' || item.chapters.length > 0);
+      items = deduplicateCatalogItems([...items, ...extra]);
+    }
+    return { items: items.slice(0, pageSize), total: batch.total, page, pageSize };
+  }
   const key = 'catalog:unique:v3:' + JSON.stringify(criteria);
   const previous = catalogRequests.get(key);
   const request = (async () => {
