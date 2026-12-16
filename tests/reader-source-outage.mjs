@@ -111,6 +111,26 @@ try {
   assert.equal(ggCalls.get('/chapter/cold'), beforeLimit + 1, 'HTTP 429 must not trigger another path to the same chapter');
   assert.deepEqual((await gg.getGgReader('warm')).pages, ready.pages, 'A source-wide rate limit must still serve earlier chapters');
 
+  limited = false;
+  now += 46_000;
+  let translateAttempts = 0;
+  const savedFetch = globalThis.fetch;
+  globalThis.fetch = async input => {
+    const url = new URL(input);
+    if (url.hostname === 'truyenggvn-com.translate.goog') {
+      translateAttempts++;
+      if (translateAttempts === 1) return new Response('rate limited', { status: 429 });
+      return new Response(url.pathname === '/story' ? 'story' : 'valid reader');
+    }
+    return new Response('<title>Just a moment...</title>', { status: 403 });
+  };
+  try {
+    assert.deepEqual((await gg.getGgReader('cold')).pages, ready.pages, 'A single transient translate.goog 429 must be retried and recover');
+    assert.ok(translateAttempts >= 2, 'Translate fallback must retry after a transient 429');
+  } finally {
+    globalThis.fetch = savedFetch;
+  }
+
   class MangaDexUnavailableError extends Error {}
   class MangaDexHttpError extends Error { constructor(status) { super(`MangaDex HTTP ${status}`); this.status = status; } }
   const { logReaderSourceFailure } = load('lib/reader-logging.ts', { './truyengg-catalog': gg, './mangadex-catalog': { MangaDexUnavailableError, MangaDexHttpError } });

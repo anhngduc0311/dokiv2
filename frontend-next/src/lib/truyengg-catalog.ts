@@ -82,20 +82,30 @@ async function ggHtml(path: string, search?: string, validate?: (html: string) =
       }
     }
 
-    if (!rateLimited && isBlockedGgHtml(html) && search === undefined && Date.now() >= ggTranslateBlockedUntil) {
+    let translateRateLimited = false;
+    if (!rateLimited && !isUsable(html) && isBlockedGgHtml(html) && search === undefined && Date.now() >= ggTranslateBlockedUntil) {
       const fallback = new URL(translatedOrigin + path);
       for (const [k, value] of new URLSearchParams(translatedQuery)) fallback.searchParams.set(k, value);
-      for (let attempt = 0; attempt < 2 && isBlockedGgHtml(html); attempt++) {
+      const translateHeaders = {
+        'User-Agent': headers['User-Agent'],
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'vi-VN,vi;q=0.9,en;q=0.8',
+      };
+      for (let attempt = 0; attempt < 3 && !isUsable(html); attempt++) {
+        if (attempt > 0) await new Promise(resolve => setTimeout(resolve, attempt * 350));
         try {
-          const res = await fetch(fallback, { signal: AbortSignal.timeout(8000), cache: 'no-store' });
+          const res = await fetch(fallback, { headers: translateHeaders, signal: AbortSignal.timeout(8000), cache: 'no-store' });
           if (res.status === 429) {
-            // Back off so Google Translate can recover instead of hammering 429s.
-            ggTranslateBlockedUntil = Date.now() + 120_000;
-            break;
+            translateRateLimited = true;
+            if (attempt === 2) ggTranslateBlockedUntil = Date.now() + 10_000;
+            continue;
           }
-          if (res.ok) html = await res.text();
+          if (res.ok) {
+            translateRateLimited = false;
+            html = await res.text();
+          }
         } catch {
-          if (attempt === 1) break;
+          if (attempt === 2) break;
         }
       }
     }
@@ -103,7 +113,7 @@ async function ggHtml(path: string, search?: string, validate?: (html: string) =
     if (!isUsable(html)) {
       // Back off only the failed request so one broken chapter does not block other pages.
       if (blockedUntil.size >= 512) blockedUntil.delete(blockedUntil.keys().next().value!);
-      blockedUntil.set(key, Date.now() + 45_000);
+      blockedUntil.set(key, Date.now() + (translateRateLimited ? 10_000 : 45_000));
       throw new TruyenGgUnavailableError();
     }
     await cacheSet(key, html, 300, 7 * 86400);

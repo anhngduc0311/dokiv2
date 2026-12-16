@@ -652,11 +652,13 @@ function ReaderContent({ initialData, chapterId = '', initialError = '', sourceU
           <Icon name="info" />
           <h2>Chưa thể mở chương</h2>
           <p>{error}</p>
-          <button className="primary" onClick={loadChapter}>
-            Thử lại
-          </button>
-          {sourceUrl && <a href={sourceUrl} target="_blank" rel="noopener noreferrer">Mở chương trên {sourceLabel}</a>}
-          <Link href="/">Về trang chủ</Link>
+          <div className="error-state-actions">
+            <button className="primary" onClick={loadChapter}>
+              Thử lại
+            </button>
+            {sourceUrl && <a href={sourceUrl} target="_blank" rel="noopener noreferrer">Mở chương trên {sourceLabel}</a>}
+            <Link href="/">Về trang chủ</Link>
+          </div>
         </div>
       )}
 
