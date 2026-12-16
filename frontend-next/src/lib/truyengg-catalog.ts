@@ -86,7 +86,7 @@ async function ggHtml(path: string, search?: string, validate?: (html: string) =
     }
 
     let translateRateLimited = false;
-    if (!rateLimited && !isUsable(html) && isBlockedGgHtml(html) && search === undefined && Date.now() >= ggTranslateBlockedUntil) {
+    if ((!rateLimited || isRotatingProxyEnabled()) && !isUsable(html) && isBlockedGgHtml(html) && search === undefined && Date.now() >= ggTranslateBlockedUntil) {
       const fallback = new URL(translatedOrigin + path);
       for (const [k, value] of new URLSearchParams(translatedQuery)) fallback.searchParams.set(k, value);
       const translateHeaders = {
@@ -94,6 +94,19 @@ async function ggHtml(path: string, search?: string, validate?: (html: string) =
         Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'vi-VN,vi;q=0.9,en;q=0.8',
       };
+      if (isRotatingProxyEnabled()) {
+        try {
+          const proxied = await fetchViaRotatingProxy(fallback.toString(), {
+            headers: translateHeaders,
+            timeoutMs: 10_000,
+            shouldRotate: r => !r.ok || !isUsable(r.text()),
+          });
+          if (proxied.ok) html = proxied.text();
+          else if (proxied.status === 429) translateRateLimited = true;
+        } catch {
+          // Fall through to direct translate fallback.
+        }
+      }
       for (let attempt = 0; attempt < 3 && !isUsable(html); attempt++) {
         if (attempt > 0) await new Promise(resolve => setTimeout(resolve, attempt * 350));
         try {

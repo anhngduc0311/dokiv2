@@ -58,9 +58,26 @@ interface ProxyVnApiResponse {
 let currentLease: ProxyLease | null = null;
 let nextRotateAllowedAt = 0;
 let inFlightRefresh: Promise<ProxyLease | null> | null = null;
+let poolCursor = 0;
 
 function proxyApiKey(): string {
   return process.env.PROXY_VN_API_KEY?.trim() || '';
+}
+
+export function parseProxyPool(raw?: string | null): ProxyEndpoint[] {
+  if (!raw || typeof raw !== 'string') return [];
+  const endpoints: ProxyEndpoint[] = [];
+  for (const token of raw.split(/[\r\n,;]+/)) {
+    const trimmed = token.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const ep = trimmed.includes('://') ? parseProxyUrl(trimmed) : parseProxyHttp(trimmed);
+    if (ep) endpoints.push(ep);
+  }
+  return endpoints;
+}
+
+function staticProxyPool(): ProxyEndpoint[] {
+  return parseProxyPool(process.env.PROXY_POOL);
 }
 
 /** Parse standard HTTP proxy URLs such as `http://warp:1080` or `http://user:pass@host:port`. */
@@ -85,7 +102,7 @@ function warpProxyEndpoint(): ProxyEndpoint | null {
 }
 
 export function isRotatingProxyEnabled(): boolean {
-  return Boolean(proxyApiKey() || warpProxyEndpoint());
+  return Boolean(staticProxyPool().length || proxyApiKey() || warpProxyEndpoint());
 }
 
 /** Reset internal in-memory lease state (primarily for tests). */
@@ -93,6 +110,7 @@ export function resetRotatingProxyState(): void {
   currentLease = null;
   nextRotateAllowedAt = 0;
   inFlightRefresh = null;
+  poolCursor = 0;
 }
 
 /** Parse proxy.vn `proxyhttp` format: `ip:port` or `ip:port:user:pass` (user/pass may be empty). */
@@ -442,9 +460,26 @@ export async function fetchViaRotatingProxy(
   options: RotatingFetchOptions = {}
 ): Promise<RotatingFetchResponse> {
   const checkRotate = options.shouldRotate || defaultShouldRotate;
+  const pool = staticProxyPool();
   const warp = warpProxyEndpoint();
   let lastResponse: RotatingFetchResponse | undefined;
   let lastError: unknown;
+
+  if (pool.length) {
+    const attempts = Math.min(pool.length, 3);
+    const start = poolCursor % pool.length;
+    poolCursor = (poolCursor + 1) % pool.length;
+    for (let i = 0; i < attempts; i++) {
+      const endpoint = pool[(start + i) % pool.length];
+      try {
+        const res = await requestThroughHttpProxy(targetUrl, endpoint, options);
+        if (!checkRotate(res)) return res;
+        lastResponse = res;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+  }
 
   const lease = await getRotatingProxy(false);
   if (lease) {

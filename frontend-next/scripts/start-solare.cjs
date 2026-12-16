@@ -168,6 +168,8 @@ async function main() {
   const mangaDexProxyUrl = fs.existsSync(mangaDexConfig) ? fs.readFileSync(mangaDexConfig, 'utf8').trim() : '';
   const proxyVnConfig = path.join(root, 'dokitruyen-proxy-vn-api-key.txt');
   const proxyVnApiKey = fs.existsSync(proxyVnConfig) ? fs.readFileSync(proxyVnConfig, 'utf8').trim() : '';
+  const proxyPoolConfig = path.join(root, 'dokitruyen-proxy-pool.txt');
+  const proxyPool = fs.existsSync(proxyPoolConfig) ? fs.readFileSync(proxyPoolConfig, 'utf8').trim() : '';
   const env = {
     ...process.env,
     NEXT_TELEMETRY_DISABLED: '1',
@@ -176,6 +178,7 @@ async function main() {
     GOOGLE_CLIENT_ID: googleClientId || process.env.GOOGLE_CLIENT_ID || '',
     MANGADEX_PROXY_URL: mangaDexProxyUrl || process.env.MANGADEX_PROXY_URL || '',
     PROXY_VN_API_KEY: proxyVnApiKey || process.env.PROXY_VN_API_KEY || '',
+    PROXY_POOL: proxyPool || process.env.PROXY_POOL || '',
     DATABASE_DRIVER: 'postgres',
     DATABASE_URL: `postgresql://dokitruyen:${secrets.database}@127.0.0.1:${dbPort}/postgres`,
     JWT_KEY: secrets.jwt,
