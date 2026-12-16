@@ -25,6 +25,9 @@ locked=true;assert.equal(await api.getChapterReader('chapter'),null);assert.equa
 now+=61000;imageFailure=true;await assert.rejects(api.getChapterReader('chapter'),/image server unavailable/,'Expired image server addresses must never be served as stale');
 imageFailure=false;metadataFailure=true;now+=300000;
 assert.equal((await api.getChapterReader('chapter')).pages.length,1,'Cached chapter metadata may survive a source outage while the image server refreshes normally');
+const beforeNonV4 = requests;
+assert.equal(await api.getChapterReader('315453ba-413d-c703-dc9e-bf21897c4981'), null, 'Non-UUIDv4 chapter IDs missing from TruyenGG/local DB must return null without calling MangaDex');
+assert.equal(requests, beforeNonV4, 'Non-UUIDv4 chapter IDs must not trigger MangaDex HTTP requests');
 
 let sourceFailure=true,missing=false;
 const ready={chapter,manga,pages:['https://images.example.com/page.jpg'],navigation:[chapter]};
@@ -109,7 +112,8 @@ try {
   assert.deepEqual((await gg.getGgReader('warm')).pages, ready.pages, 'A source-wide rate limit must still serve earlier chapters');
 
   class MangaDexUnavailableError extends Error {}
-  const { logReaderSourceFailure } = load('lib/reader-logging.ts', { './truyengg-catalog': gg, './mangadex-catalog': { MangaDexUnavailableError } });
+  class MangaDexHttpError extends Error { constructor(status) { super(`MangaDex HTTP ${status}`); this.status = status; } }
+  const { logReaderSourceFailure } = load('lib/reader-logging.ts', { './truyengg-catalog': gg, './mangadex-catalog': { MangaDexUnavailableError, MangaDexHttpError } });
   const warnings = [];
   const errors = [];
   console.warn = (...args) => warnings.push(args);
@@ -125,7 +129,9 @@ try {
   assert.equal(warnings.length, 2, 'A continuing outage must remain observable');
   logReaderSourceFailure('md', new MangaDexUnavailableError());
   logReaderSourceFailure('md-2', new MangaDexUnavailableError());
-  assert.equal(warnings.length, 3, 'MangaDex warnings must use a separate cooldown');
+  logReaderSourceFailure('md-3', new MangaDexHttpError(429));
+  assert.equal(warnings.length, 3, 'MangaDex warnings must use a separate cooldown and include MangaDexHttpError');
+  assert.equal(errors.length, 1, 'MangaDexHttpError must not spam console.error');
 } finally {
   Date.now = originalNow;
   globalThis.fetch = originalFetch;

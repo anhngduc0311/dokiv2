@@ -44,6 +44,8 @@ await assert.rejects(mangaDexGet('/chapter/another'),module.exports.MangaDexUnav
 assert.equal(calls.length+fallbacks.length,2,'Requests must pause briefly after the source connection fails twice');
 now+=15_000;
 calls=[];fallbacks=[];failures=0;status=429;
-await assert.rejects(mangaDexGet('/chapter/example'),/Nguồn truyện/);
+await assert.rejects(mangaDexGet('/chapter/example'),error=>error instanceof module.exports.MangaDexHttpError && error.status===429 && /Nguồn truyện/.test(error.message));
 assert.equal(calls.length,1);assert.equal(fallbacks.length,0,'Rate-limit responses must not trigger immediate additional requests');
+calls=[];fallbacks=[];failures=0;status=404;
+await assert.rejects(mangaDexGet('/chapter/missing'),error=>error instanceof module.exports.MangaDexHttpError && error.status===404);
 console.log('MangaDex transient socket recovery and bounded retry checks passed');

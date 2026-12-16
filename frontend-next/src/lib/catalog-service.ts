@@ -554,7 +554,7 @@ async function readerSourceGet(path: string): Promise<any> {
       await cacheSet(key, result, imageServer ? 60 : 300, imageServer ? 0 : 86400);
       return result;
     } catch (error) {
-      if (cached && !imageServer) return cached.value;
+      if (cached && !imageServer && (error as { status?: number })?.status !== 404) return cached.value;
       throw error;
     }
   })();
@@ -665,6 +665,11 @@ export async function getChapterReader(chapterId: string): Promise<ReaderData | 
       navigation: nav
     };
   }
+
+  // MangaDex IDs are strictly UUIDv4; non-v4 UUIDs (e.g. missing TruyenGG MD5 refs) cannot exist on MangaDex.
+  const isUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(chapterId);
+  const isUuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(chapterId);
+  if (isUuid && !isUuidV4) return null;
 
   return readMangaDexChapter(chapterId, {
     get: readerSourceGet,

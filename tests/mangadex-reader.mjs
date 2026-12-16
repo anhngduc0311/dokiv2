@@ -50,4 +50,7 @@ const external = await readMangaDexChapter('current',{...dependencies,get:async 
 assert.equal(external.externalUrl,'https://publisher.example/chapter');
 assert.equal(externalCalls.length,1,'External chapters do not need an At-Home image request');
 await assert.rejects(readMangaDexChapter('current',{...dependencies,get:async path=>path.startsWith('/chapter/')?{data:currentRaw}:{baseUrl:'https://images.mangadex.network',chapter:{hash:'hash',data:[]}}}),ReaderSourceError,'Empty image responses must show an error instead of a blank reader');
+const http404 = Object.assign(new Error('MangaDex HTTP 404'), { status: 404 });
+assert.equal(await readMangaDexChapter('missing', { ...dependencies, get: async () => { throw http404; } }), null, 'MangaDex HTTP 404 on chapter metadata must return null (notFound)');
+assert.equal(await readMangaDexChapter('missing-at-home', { ...dependencies, get: async path => { if (path.startsWith('/at-home/')) throw http404; return { data: currentRaw }; } }), null, 'MangaDex HTTP 404 on image server must return null (notFound)');
 console.log('MangaDex reader metadata, navigation, language and image fallback checks passed');

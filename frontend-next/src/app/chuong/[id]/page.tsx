@@ -6,7 +6,7 @@ import { loadReader } from '@/lib/seo-data';
 import { logReaderSourceFailure } from '@/lib/reader-logging';
 import { findGgReference } from '@/lib/source-references';
 import { GG_ORIGIN } from '@/lib/truyengg-parser';
-import { MangaDexUnavailableError } from '@/lib/mangadex-catalog';
+import { MangaDexUnavailableError, MangaDexHttpError } from '@/lib/mangadex-catalog';
 import { pageMetadata, absoluteUrl, breadcrumbSchema } from '@/lib/seo';
 import { JsonLd } from '@/components/seo/json-ld';
 
@@ -16,7 +16,12 @@ const readerPageData = cache(async (id: string) => {
   try { return { data: await loadReader(id), unavailable: false, mangaDexUnavailable: false }; }
   catch (error) {
     logReaderSourceFailure(id, error);
-    return { data: null, unavailable: true, mangaDexUnavailable: error instanceof MangaDexUnavailableError };
+    return {
+      data: null,
+      unavailable: true,
+      mangaDexUnavailable: error instanceof MangaDexUnavailableError
+        || (typeof MangaDexHttpError === 'function' && error instanceof MangaDexHttpError)
+    };
   }
 });
 export async function generateMetadata({ params }: Props) {

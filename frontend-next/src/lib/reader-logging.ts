@@ -1,16 +1,18 @@
 import { TruyenGgUnavailableError } from './truyengg-catalog';
-import { MangaDexUnavailableError } from './mangadex-catalog';
+import { MangaDexUnavailableError, MangaDexHttpError } from './mangadex-catalog';
 
 const runtime = globalThis as typeof globalThis & { dokiReaderWarningUntil?: Partial<Record<'MangaDex' | 'TruyenGG', number>> };
 
 export function logReaderSourceFailure(id: string, error: unknown) {
-  if (!(error instanceof TruyenGgUnavailableError) && !(error instanceof MangaDexUnavailableError)) {
+  const isMangaDex = error instanceof MangaDexUnavailableError
+    || (typeof MangaDexHttpError === 'function' && error instanceof MangaDexHttpError);
+  if (!(error instanceof TruyenGgUnavailableError) && !isMangaDex) {
     console.error('Reader source unavailable', id, error);
     return;
   }
 
   const now = Date.now();
-  const source = error instanceof MangaDexUnavailableError ? 'MangaDex' : 'TruyenGG';
+  const source = isMangaDex ? 'MangaDex' : 'TruyenGG';
   const warnings = runtime.dokiReaderWarningUntil ??= {};
   if (now < (warnings[source] ?? 0)) return;
   warnings[source] = now + 60_000;

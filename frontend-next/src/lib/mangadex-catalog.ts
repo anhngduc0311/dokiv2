@@ -13,7 +13,7 @@ export class MangaDexUnavailableError extends Error {
   }
 }
 
-class MangaDexHttpError extends Error {
+export class MangaDexHttpError extends Error {
   constructor(readonly status: number) {
     super(`Nguồn truyện tạm thời không phản hồi. Vui lòng thử lại. (MangaDex HTTP ${status})`);
   }
@@ -107,7 +107,7 @@ async function mangaDexViaRotatingProxy(path: string): Promise<any> {
     shouldRotate: r => r.status === 403 || r.status === 429 || r.status >= 500,
   });
   if (!res.ok) {
-    throw new Error('Nguồn truyện tạm thời không phản hồi. Vui lòng thử lại. (MangaDex HTTP ' + res.status + ')');
+    throw new MangaDexHttpError(res.status);
   }
   return res.json();
 }
@@ -143,7 +143,7 @@ export async function mangaDexGet(path: string): Promise<any> {
         // Fall through to original HTTP status error.
       }
     }
-    throw new Error('Nguồn truyện tạm thời không phản hồi. Vui lòng thử lại. (MangaDex HTTP ' + response.status + ')');
+    throw new MangaDexHttpError(response.status);
   }
   return response.json();
 }

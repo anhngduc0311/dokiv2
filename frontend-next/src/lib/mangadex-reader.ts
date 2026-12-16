@@ -63,19 +63,36 @@ interface ReaderDependencies {
   manga: (id: string) => Promise<MangaCard | null>;
   chapters: (id: string, language: string) => Promise<ChapterCard[]>;
 }
+function isHttpStatus(error: unknown, status: number): boolean {
+  return typeof error === 'object' && error !== null && 'status' in error && (error as { status?: unknown }).status === status;
+}
 export async function readMangaDexChapter(id: string, dependencies: ReaderDependencies): Promise<ReaderData | null> {
-  const metadata = await dependencies.get('/chapter/' + encodeURIComponent(id) + '?includes[]=manga&includes[]=scanlation_group');
+  let metadata: any;
+  try {
+    metadata = await dependencies.get('/chapter/' + encodeURIComponent(id) + '?includes[]=manga&includes[]=scanlation_group');
+  } catch (error) {
+    if (isHttpStatus(error, 404)) return null;
+    throw error;
+  }
   const item = metadata.data;
   if (!item || item.attributes?.isUnavailable) return null;
   const chapter = mapReaderChapter(item);
   if (!chapter.mangaId) throw new ReaderSourceError('Chương này chưa có thông tin truyện.');
   const external = item.attributes?.externalUrl;
   if (external && !String(external).startsWith('https://')) throw new ReaderSourceError('Địa chỉ nguồn chương không hợp lệ.');
-  const [detail, feed, atHome] = await Promise.all([
-    dependencies.manga(chapter.mangaId).catch(() => null),
-    dependencies.chapters(chapter.mangaId, chapter.language).catch(() => []),
-    external ? Promise.resolve(null) : dependencies.get('/at-home/server/' + encodeURIComponent(id))
-  ]);
+  let detail: MangaCard | null;
+  let feed: ChapterCard[];
+  let atHome: any;
+  try {
+    [detail, feed, atHome] = await Promise.all([
+      dependencies.manga(chapter.mangaId).catch(() => null),
+      dependencies.chapters(chapter.mangaId, chapter.language).catch(() => []),
+      external ? Promise.resolve(null) : dependencies.get('/at-home/server/' + encodeURIComponent(id))
+    ]);
+  } catch (error) {
+    if (isHttpStatus(error, 404)) return null;
+    throw error;
+  }
   const manga = detail || embeddedManga(item.relationships?.find((r: any) => r.type === 'manga'));
   if (!manga) throw new ReaderSourceError('Chưa tải được tên truyện. Vui lòng thử lại.');
   const navigation = readerNavigation(feed, chapter);
