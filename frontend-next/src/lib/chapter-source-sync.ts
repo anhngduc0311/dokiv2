@@ -10,8 +10,20 @@ export function chapterSourceSlug(title: string): string {
 }
 
 export function verifiedChapterSourcePath(mangaId: string): string | undefined {
+  if (mangaId === '32d76d19-8a05-4db0-9fc2-e0b0648fe9d0') {
+    return '/truyen-tranh/toi-thang-cap-mot-minh-5898';
+  }
   if (mangaId === 'e3e2c204-ccc4-4061-b9e0-526a8b47d652') {
     return '/truyen-tranh/tan-trang-nha-cung-gyaru-23976';
+  }
+  if (mangaId === '596191eb-69ee-4401-983e-cc07e277fa17') {
+    return '/truyen-tranh/hoan-doi-dieu-ky-1241';
+  }
+  if (mangaId === '077a3fed-1634-424f-be7a-9a96b7f07b78') {
+    return '/truyen-tranh/vuong-gia-thien-ha-1-245';
+  }
+  if (mangaId === '227e3f72-863f-46f9-bafe-c43104ca29ee') {
+    return '/truyen-tranh/fairy-tail-190';
   }
 }
 
@@ -35,6 +47,17 @@ export function canLinkChapterSource(manga: MangaCard, candidate: MangaCard): bo
   const authors = knownAuthors(manga.author); const candidateAuthors = knownAuthors(candidate.author);
   if (authors.length && candidateAuthors.length && !authors.some(author => candidateAuthors.includes(author))) return false;
   return true;
+}
+
+export function canLinkVerifiedChapterSource(manga: MangaCard, candidate: MangaCard): boolean {
+  if (canLinkChapterSource(manga, candidate)) return true;
+  // These two source pages join distinct, verified titles with a dash in their metadata.
+  const verifiedTitles: Record<string, string> = {
+    '596191eb-69ee-4401-983e-cc07e277fa17': 'hoandoidieukylookism',
+    '077a3fed-1634-424f-be7a-9a96b7f07b78': 'vuonggiathienha',
+  };
+  return verifiedTitles[manga.id] === normalizeStoryTitle(candidate.title) &&
+    canLinkChapterSource(manga, { ...candidate, alternativeTitle: manga.title });
 }
 
 export function deduplicateCatalogItems(items: MangaCard[]): MangaCard[] {

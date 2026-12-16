@@ -6,7 +6,7 @@ import type { CatalogFilters } from './mangadex-catalog';
 import { ggTotal, ggWindow, getGgDetail, getGgChapters, getGgReader, getGgTags, searchGgTitles } from './truyengg-catalog';
 import { sourceWindow, interleaveSourceItems } from './catalog-pagination';
 import { loadMangaDexChapterFeed, readerNavigation, readMangaDexChapter, ReaderSourceError } from './mangadex-reader';
-import { canLinkChapterSource, sameStoryTitle, mergeChapterSources, sourceChapterAliases, chapterSourceParts, deduplicateCatalogItems, chapterSourceSlug, verifiedChapterSourcePath } from './chapter-source-sync';
+import { canLinkChapterSource, canLinkVerifiedChapterSource, sameStoryTitle, mergeChapterSources, sourceChapterAliases, chapterSourceParts, deduplicateCatalogItems, chapterSourceSlug, verifiedChapterSourcePath } from './chapter-source-sync';
 import { findChapterSourceLink, saveChapterSourceLink } from './chapter-source-links';
 import { saveGgReferences, findGgReference, findGgMangaIdsBySlug } from './source-references';
 import { ggId } from './truyengg-parser';
@@ -163,7 +163,7 @@ export async function searchCatalog(params: CatalogFilters, forceRefresh = false
     return result;
   }, forceRefresh);
   if (params.language === 'en') return result;
-  const ids = result.items.filter(item => item.source === 'mangadex').map(item => item.id);
+  const ids = result.items.filter(item => item.source !== 'truyengg').map(item => item.id);
   if (!ids.length) return result;
   if (forceRefresh) {
     // Workers refresh already matched sources; card requests never crawl per story.
@@ -173,10 +173,12 @@ export async function searchCatalog(params: CatalogFilters, forceRefresh = false
     }
   }
   // Overlay after reading the page cache so opening a story also updates cached cards.
-  const feeds = await cacheReadMany<ChapterCard[]>(ids.map(id => 'catalog:merged-chapters:v2:' + id));
+  const feeds = await cacheReadMany<ChapterCard[]>(ids.map(mergedChapterCacheKey));
   return { ...result, items: result.items.map(item => {
-    const feed = item.source === 'mangadex' ? feeds.get('catalog:merged-chapters:v2:' + item.id)?.value : undefined;
-    return feed?.length ? { ...item, chapters: [...readerNavigation(feed)].reverse().slice(0, 3) } : item;
+    const feed = feeds.get(mergedChapterCacheKey(item.id))?.value;
+    if (!feed?.length) return item;
+    const chapters = readerNavigation(feed);
+    return { ...item, totalChapters: chapters.length, chaptersCount: chapters.length, chapters: chapters.slice(-3).reverse() };
   }) };
 }
 
@@ -344,32 +346,44 @@ async function mangaDexChapterFeed(id: string, language: string): Promise<Chapte
 }
 
 const chapterSyncRequests = new Map<string, Promise<ChapterCard[]>>();
-async function matchingGgSource(manga: MangaCard) {
+const mergedChapterCacheKey = (id: string) => 'catalog:merged-chapters:v5:' + id;
+async function verifyGgChapter(chapters: ChapterCard[]) {
+  for (const chapter of new Set([chapters[0], chapters.at(-1), chapters[Math.floor(chapters.length / 2)]])) {
+    if (chapter && await getGgReader(chapter.id).catch(() => null)) return;
+  }
+  throw new Error('TruyenGG reader unavailable');
+}
+async function matchingGgSource(manga: MangaCard, verifyReader = false) {
   const linked = await findChapterSourceLink(manga.id);
-  if (linked) return getGgDetail(linked);
+  if (linked) {
+    const detail = await getGgDetail(linked);
+    if (verifyReader && detail?.chapters.length) await verifyGgChapter(detail.chapters);
+    return detail;
+  }
   const verifiedPath = verifiedChapterSourcePath(manga.id);
   if (verifiedPath) {
     const id = ggId('truyengg:manga:' + verifiedPath.split('/').pop());
     await saveGgReferences([{ id, kind: 'manga', path: verifiedPath, mangaId: id }]);
     const detail = await getGgDetail(id);
-    if (detail && canLinkChapterSource(manga, detail.manga)) {
+    if (detail?.chapters.length && canLinkVerifiedChapterSource(manga, detail.manga)) {
+      if (verifyReader) await verifyGgChapter(detail.chapters);
       await saveChapterSourceLink(manga.id, id, manga.title);
       return detail;
     }
   }
-  const missKey = 'chapter-source:miss:v3:' + manga.id + ':' + manga.title;
-  if (await cacheGet(missKey)) return null;
   const queries = [...new Set([manga.title, ...manga.alternativeTitle.split(/[;/|\n]/)].map(t => t.trim()).filter(t => t.length >= 4))].slice(0, 4);
   const candidates = new Set(await findGgMangaIdsBySlug(queries.map(chapterSourceSlug).filter(Boolean)));
-  let searchFailed = false;
+  const missKey = 'chapter-source:miss:v3:' + manga.id + ':' + manga.title;
+  if (!candidates.size && await cacheGet(missKey)) return null;
+  let searchFailure: unknown;
   for (const query of queries) {
     try {
       const results = await searchGgTitles(query);
       const matches = results.filter(candidate => sameStoryTitle(manga, candidate));
       for (const candidate of matches) candidates.add(candidate.id);
       if (matches.length) break;
-    } catch {
-      searchFailed = true;
+    } catch (error) {
+      searchFailure = error;
       break;
     }
   }
@@ -379,51 +393,89 @@ async function matchingGgSource(manga: MangaCard) {
   const matches = details.filter(detail => detail && canLinkChapterSource(manga, detail.manga));
   const match = matches.length === 1 && matches[0]?.chapters.length ? matches[0] : null;
   if (!match) {
-    if (!searchFailed) await cacheSet(missKey, true, 300);
+    if (searchFailure) throw searchFailure;
+    await cacheSet(missKey, true, 300);
     return null;
   }
+  if (verifyReader) await verifyGgChapter(match.chapters);
   await saveChapterSourceLink(manga.id, match.manga.id, manga.title);
   return match;
 }
 
+async function supplementalChapterFeed(id: string, snapshot?: MangaCard): Promise<{ chapters: ChapterCard[]; complete: boolean }> {
+  const manga = snapshot || await getMangaDetail(id);
+  if (!manga) return { chapters: [], complete: true };
+  const source = await matchingGgSource(manga, Boolean(snapshot));
+  if (!source) return { chapters: [], complete: true };
+  const parts = chapterSourceParts(id, source.manga.id);
+  await saveGgReferences(parts.filter(part => part.path).map(part => ({
+    id: part.sourceId, kind: 'manga' as const, path: part.path!, mangaId: part.sourceId
+  })));
+  const loaded = await Promise.allSettled(parts.map(async part => ({
+    part, detail: part.sourceId === source.manga.id ? source : await getGgDetail(part.sourceId)
+  })));
+  const aliases: ChapterCard[] = [];
+  for (const result of loaded) {
+    if (result.status !== 'fulfilled' || !result.value.detail) continue;
+    const { part, detail } = result.value;
+    const mapped = sourceChapterAliases(id, detail.chapters, ggId, part.offset, part.label);
+    const aliasIds = new Map(detail.chapters.map((chapter, i) => [chapter.id, mapped[i].id]));
+    await saveGgReferences(detail.refs.filter(ref => ref.kind === 'chapter' && aliasIds.has(ref.id)).map(ref => ({
+      ...ref, id: aliasIds.get(ref.id)!, mangaId: id
+    })));
+    aliases.push(...mapped);
+  }
+  return { chapters: aliases, complete: loaded.every(result => result.status === 'fulfilled' && result.value.detail !== null) };
+}
+
+export async function backfillTruyenGgChapters(manga: MangaCard) {
+  let primaryFailure: unknown;
+  const primary = manga.source === 'mangadex' ? await mangaDexChapterFeed(manga.id, 'vi').catch(error => {
+    primaryFailure = error;
+    return [];
+  }) : [];
+  if (primary.length) return { status: 'has-chapters', count: primary.length };
+  const { chapters } = await supplementalChapterFeed(manga.id, manga);
+  if (!chapters.length) {
+    if (primaryFailure) throw primaryFailure;
+    return { status: 'no-verified-match', count: 0 };
+  }
+  const merged = mergeChapterSources(primary, chapters);
+  await cacheSet(mergedChapterCacheKey(manga.id), merged, 300, 86400, true);
+  return { status: 'backfilled', count: merged.length, chapterId: merged.at(-1)?.id };
+}
+
 async function canonicalChapterFeed(id: string, language: string): Promise<ChapterCard[]> {
   if (language !== 'vi') return mangaDexChapterFeed(id, language);
-  const cacheKey = 'catalog:merged-chapters:v5:' + id;
-  const cached = await cacheGet<ChapterCard[]>(cacheKey);
-  if (cached) return cached;
+  const cacheKey = mergedChapterCacheKey(id);
+  const cached = await cacheRead<ChapterCard[]>(cacheKey);
+  if (cached?.fresh && cached.value.length) return cached.value;
   const pending = chapterSyncRequests.get(id); if (pending) return pending;
   const request = (async () => {
-    const primary = readerNavigation(await mangaDexChapterFeed(id, language));
-    try {
-      const manga = await getMangaDetail(id);
-      if (!manga) return primary;
-      const source = await matchingGgSource(manga);
-      if (!source) return primary;
-      const parts = chapterSourceParts(id, source.manga.id);
-      await saveGgReferences(parts.filter(part => part.path).map(part => ({
-        id: part.sourceId, kind: 'manga' as const, path: part.path!, mangaId: part.sourceId
-      })));
-      const loaded = await Promise.allSettled(parts.map(async part => ({
-        part, detail: part.sourceId === source.manga.id ? source : await getGgDetail(part.sourceId)
-      })));
-      const aliases: ChapterCard[] = [];
-      for (const result of loaded) {
-        if (result.status !== 'fulfilled' || !result.value.detail) continue;
-        const { part, detail } = result.value;
-        const mapped = sourceChapterAliases(id, detail.chapters, ggId, part.offset, part.label);
-        const aliasIds = new Map(detail.chapters.map((chapter, i) => [chapter.id, mapped[i].id]));
-        await saveGgReferences(detail.refs.filter(ref => ref.kind === 'chapter' && aliasIds.has(ref.id)).map(ref => ({
-          ...ref, id: aliasIds.get(ref.id)!, mangaId: id
-        })));
-        aliases.push(...mapped);
-      }
-      const merged = mergeChapterSources(primary, aliases);
-      await cacheSet(cacheKey, merged, 300, 86400);
+    const [primary, supplemental] = await Promise.allSettled([
+      mangaDexChapterFeed(id, language).then(chapters => readerNavigation(chapters)),
+      supplementalChapterFeed(id),
+    ]);
+    const mainChapters = primary.status === 'fulfilled' ? primary.value : [];
+    const extraChapters = supplemental.status === 'fulfilled' ? supplemental.value.chapters : [];
+    const merged = mergeChapterSources(mainChapters, extraChapters);
+    if (primary.status === 'fulfilled' && supplemental.status === 'fulfilled' && supplemental.value.complete) {
+      if (extraChapters.length) await cacheSet(cacheKey, merged, 300, 86400);
       return merged;
-    } catch {
-      // A supplemental source outage must not hide readable MangaDex chapters.
-      return primary;
     }
+    // Preserve chapters from the failed source while its cached feed is still usable.
+    const available = primary.status === 'rejected'
+      ? mergeChapterSources(cached?.value || [], extraChapters)
+      : mergeChapterSources(merged, cached?.value || []);
+    if (available.length) {
+      if (extraChapters.length && supplemental.status === 'fulfilled' && supplemental.value.complete) {
+        await cacheSet(cacheKey, available, 300, 86400);
+      }
+      return available;
+    }
+    if (primary.status === 'rejected') throw primary.reason;
+    if (supplemental.status === 'rejected') throw supplemental.reason;
+    return [];
   })();
   chapterSyncRequests.set(id, request);
   try { return await request; } finally { chapterSyncRequests.delete(id); }

@@ -39,8 +39,8 @@ const dependencies = {
     }
   },
   './catalog-cache': { cachedCatalog: (_key, _payload, load) => load() },
-  './cache': { cacheRead: async () => null, cacheSet: async () => {}, cacheGet: async key => key.startsWith('manga:detail:') ? manga
-    : key.startsWith('catalog:merged-chapters:') ? navigation : null },
+  './cache': { cacheRead: async key => key.startsWith('catalog:merged-chapters:') ? { value: navigation, fresh: true } : null,
+    cacheSet: async () => {}, cacheGet: async key => key.startsWith('manga:detail:') ? manga : null },
   './mangadex-catalog': { mangaDexGet: async path => {
     requests.push(path);
     if (path.startsWith('/chapter/')) return { data: { id: chapter.id,

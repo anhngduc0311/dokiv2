@@ -19,13 +19,13 @@ const chapterSync = load('chapter-source-sync.ts', {});
 const completeFeed = [1,2,3].map(number=>({id:'chapter-'+number,mangaId:'story',number,title:'Chapter '+number,language:'vi',publishedAt:'2026-10-30T00:00:00Z',pagesCount:10}));
 const outage = new TypeError('fetch failed');
 let entry = null, failing = true, feedRequests = 0, saved = null;
-let syncStory = null, matchedSource = null, linked = null;
+let syncStory = null, matchedSource = null, linked = null, mergedEntry = null;
 const references = new Map();
-const {getMangaChapters} = load('catalog-service.ts', {
+const {getMangaChapters,backfillTruyenGgChapters} = load('catalog-service.ts', {
   './db': {ensureDbInitialized:async()=>{},sql:async()=>[]},
   './cache': {
     cacheGet:async key=>key.startsWith('manga:detail:source:') ? syncStory : null,
-    cacheRead:async()=>entry,
+    cacheRead:async key=>key.startsWith('catalog:merged-chapters:') ? mergedEntry : entry,
     cacheSet:async(...args)=>{saved=args}
   },
   './catalog-cache':{},
@@ -38,6 +38,7 @@ const {getMangaChapters} = load('catalog-service.ts', {
   './truyengg-catalog':{
     getGgChapters:async()=>null,
     getGgDetail:async id=>id===matchedSource?.manga.id ? matchedSource : null,
+    getGgReader:async id=>matchedSource?.chapters.some(chapter=>chapter.id===id) ? {pages:['image']} : null,
     searchGgTitles:async()=>{throw outage}
   },
   './mangadex-reader':reader,
@@ -88,8 +89,43 @@ for (const [id,title,sourceId] of [
   const existing=await getMangaChapters(id,1,true);
   assert.deepEqual(existing.items.map(chapter=>chapter.number),[1,2,3,4,5]);
   assert.equal(references.get(existing.items.at(-1).id)?.mangaId,id,'Existing links must also register reader references');
+
+  entry={value:[],fresh:true};
+  const fromTruyenGg=await getMangaChapters(id,1,true);
+  assert.deepEqual(fromTruyenGg.items.map(chapter=>chapter.number),[1,2,3,4,5]);
+  assert.ok(fromTruyenGg.items.every(chapter=>chapter.id.startsWith('truyengg:alias:')));
+
+  entry=null;
+  failing=true;
+  const noPrimary=await getMangaChapters(id,1,true);
+  assert.deepEqual(noPrimary.items,fromTruyenGg.items,'TruyenGG chapters must survive an unavailable MangaDex feed');
+  mergedEntry={value:[{...completeFeed[0],mangaId:id}],fresh:false};
+  const partial=await getMangaChapters(id,1,true);
+  assert.equal(partial.items[0].id,completeFeed[0].id,'An outage must preserve the cached primary chapter link');
+  mergedEntry=null;
+  failing=false;
 }
 console.log('Verified source and indexed-title fallback both fill gaps during search outages');
+
+const lookism={id:'596191eb-69ee-4401-983e-cc07e277fa17',title:'Hoán Đổi Diệu Kỳ',
+  alternativeTitle:'Lookism / 외모지상주의',author:'Park Tae Jun',country:'ko',source:'mangadex'};
+const sourceId='truyengg:manga:hoan-doi-dieu-ky-1241';
+const sourceChapter={...completeFeed[0],id:'lookism-gg',mangaId:sourceId};
+matchedSource={manga:{...lookism,id:sourceId,title:'Hoán Đổi Diệu Kỳ - Lookism',
+  alternativeTitle:'Lookism - Hoán Đổi Nhiệm Màu'},chapters:[sourceChapter],
+  refs:[{id:sourceChapter.id,kind:'chapter',mangaId:sourceId,path:'/lookism-chapter-1'}]};
+linked=null;
+entry=null;
+failing=true;
+const recovered=await backfillTruyenGgChapters(lookism);
+assert.equal(recovered.status,'backfilled');
+assert.equal(recovered.count,1);
+assert.equal(references.get(recovered.chapterId)?.mangaId,lookism.id);
+assert.equal(saved[4],true,'Bulk imports must confirm the chapter feed is persisted');
+linked=null;
+matchedSource.manga.country='ja';
+await assert.rejects(backfillTruyenGgChapters(lookism),error=>error===outage);
+assert.equal(linked,null,'Explicit source paths still require compatible story metadata');
 
 let pageFailure = true;
 const manga = {id:'story',title:'A readable story',description:'Description',genres:[],author:'Chưa rõ'};

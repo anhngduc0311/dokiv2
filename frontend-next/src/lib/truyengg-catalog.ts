@@ -58,7 +58,8 @@ async function ggHtml(path: string, search?: string, validate?: (html: string) =
         signal: AbortSignal.timeout(5000), cache: 'no-store'
       });
       if (res.status === 429) {
-        ggRateLimitedUntil = Date.now() + 45_000;
+        // A rate limit on the search endpoint must not pause chapter GETs.
+        if (search === undefined) ggRateLimitedUntil = Date.now() + 45_000;
         rateLimited = true;
       }
       if (res.ok) html = await res.text();
@@ -226,7 +227,11 @@ async function enrichGgChapters(items: MangaCard[]): Promise<MangaCard[]> {
 
 export async function getGgDetail(id: string): Promise<{ manga: MangaCard; chapters: ChapterCard[]; refs: GgReference[] } | null> {
   const ref = await findGgReference(id, 'manga'); if (!ref) return null;
-  const detail = parseGgDetail(await ggHtml(ref.path), ref.path);
+  const html = await ggHtml(ref.path, undefined, candidate => {
+    try { parseGgDetail(candidate, ref.path); return true; }
+    catch { return false; }
+  });
+  const detail = parseGgDetail(html, ref.path);
   await saveGgReferences(detail.refs); return detail;
 }
 export async function getGgChapters(id: string, ascending = false) {

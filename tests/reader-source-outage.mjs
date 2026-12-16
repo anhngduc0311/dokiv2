@@ -10,7 +10,7 @@ const entries=new Map();
 const api=load('lib/catalog-service.ts',{
  './db':{ensureDbInitialized:async()=>{},sql:async strings=>strings.join('').includes('IsLocked')&&locked?[{IsLocked:true}]:[]},
  './cache':{cacheGet:async key=>key.startsWith('manga:detail:')?manga:key.startsWith('catalog:merged-chapters:')?[chapter]:null,
- cacheRead:async key=>{const e=entries.get(key);return e&&e.stale>now?{value:e.value,fresh:e.expires>now}:null},
+ cacheRead:async key=>{if(key.startsWith('catalog:merged-chapters:'))return {value:[chapter],fresh:true};const e=entries.get(key);return e&&e.stale>now?{value:e.value,fresh:e.expires>now}:null},
  cacheSet:async(key,value,ttl,stale)=>entries.set(key,{value,expires:now+ttl*1000,stale:now+(ttl+stale)*1000})},
  './mangadex-catalog':{mangaDexGet:async path=>{requests++;if(path.startsWith('/chapter/')){if(metadataFailure)throw Error('source reset');return{data:{id:chapter.id,attributes:{chapter:'3',translatedLanguage:'vi',pages:1},relationships:[{type:'manga',id:'manga'}]}}}if(imageFailure)throw Error('image server unavailable');return{baseUrl:'https://images.example.com',chapter:{hash:'hash',data:['page.jpg']}}}},
  './mangadex-reader':load('lib/mangadex-reader.ts',{}),

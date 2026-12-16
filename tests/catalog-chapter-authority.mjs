@@ -26,7 +26,7 @@ const dependencies = {
     }
   },
   './catalog-cache': { cachedCatalog: (_key, _payload, load) => load() },
-  './cache': { cacheGet: async key => key.startsWith('catalog:merged-chapters:') ? sourceChapters : null },
+  './cache': { cacheRead: async key => key.startsWith('catalog:merged-chapters:') ? { value: sourceChapters, fresh: true } : null },
   './truyengg-catalog': { getGgChapters: async () => null },
   './mangadex-reader': { readerNavigation: chapters => chapters },
   './mangadex-catalog': {}, './catalog-pagination': {}, './chapter-source-sync': {},
