@@ -76,6 +76,16 @@ export function canLinkVerifiedChapterSource(manga: MangaCard, candidate: MangaC
     canLinkChapterSource(manga, { ...candidate, alternativeTitle: manga.title });
 }
 
+function hasRealCover(manga: Pick<MangaCard, 'cover'>): boolean {
+  return Boolean(manga.cover && !manga.cover.includes('cover-placeholder'));
+}
+function isMangaDexCover(manga: Pick<MangaCard, 'source' | 'cover'>): boolean {
+  if (!hasRealCover(manga)) return false;
+  return manga.source === 'mangadex'
+    || manga.cover.includes('mangadex.org')
+    || manga.cover.includes('mangadex.network');
+}
+
 export function deduplicateCatalogItems(items: MangaCard[]): MangaCard[] {
   const result: MangaCard[] = [];
   const groups = new Map<string, number[]>();
@@ -90,10 +100,13 @@ export function deduplicateCatalogItems(items: MangaCard[]): MangaCard[] {
       result.push(manga);
     } else {
       const previous = result[index];
-      if (completeness(manga) > completeness(previous)
-        || (completeness(manga) === completeness(previous) && manga.chapters.length > previous.chapters.length)) {
-        result[index] = manga;
-      }
+      const mangaWins = completeness(manga) > completeness(previous)
+        || (completeness(manga) === completeness(previous) && manga.chapters.length > previous.chapters.length);
+      const winner = mangaWins ? manga : previous;
+      const loser = mangaWins ? previous : manga;
+      result[index] = isMangaDexCover(loser) && !isMangaDexCover(winner)
+        ? { ...winner, cover: loser.cover }
+        : winner;
     }
   }
   return result;

@@ -22,4 +22,8 @@ assert.equal(unique.length, 60);
 assert.equal(unique.slice(30, 60).length, 30, 'Backfilled page stays full without repeating the previous page');
 assert.equal(unique[30].id, 'next-0');
 assert.equal(deduplicateCatalogItems([short, full])[0].chapters[0].id, 'real-chapter', 'Keep real chapter links');
+const mdCard = manga('md-1', 'Truyện Đẹp', { source: 'mangadex', cover: '/api/catalog/image-proxy?url=https%3A%2F%2Fuploads.mangadex.org%2Fcovers%2F1%2Fa.jpg', totalChapters: 10 });
+const ggCard = manga('gg-1', 'Truyện Đẹp', { source: 'truyengg', cover: '/api/catalog/image-proxy?url=https%3A%2F%2Fi.hinhhinh.com%2Fb.jpg', totalChapters: 80, chapters: [{ id: 'gg-ch', mangaId: 'gg-1', number: 80 }] });
+assert.equal(deduplicateCatalogItems([mdCard, ggCard])[0].cover, mdCard.cover, 'Prefer MangaDex cover when TruyenGG wins by chapter count');
+assert.equal(deduplicateCatalogItems([ggCard, mdCard])[0].cover, mdCard.cover, 'Prefer MangaDex cover regardless of source order');
 console.log('Catalog duplicate titles, edition selection and pagination checks passed');

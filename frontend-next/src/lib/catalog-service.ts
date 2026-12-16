@@ -153,7 +153,28 @@ const catalogRequests = new Map<string, Promise<CatalogPage>>();
 export function catalogPageKey(params: CatalogFilters): string {
   const pagination = catalogPagination(params.page, params.pageSize);
   const normalized = { ...params, page: pagination.page, pageSize: pagination.pageSize };
-  return 'catalog:page:v2:' + JSON.stringify(Object.fromEntries(Object.entries(normalized).sort(([a], [b]) => a.localeCompare(b))));
+  return 'catalog:page:v3:' + JSON.stringify(Object.fromEntries(Object.entries(normalized).sort(([a], [b]) => a.localeCompare(b))));
+}
+
+async function linkedMangaDexCovers(ggIds: string[]): Promise<Map<string, string>> {
+  const covers = new Map<string, string>();
+  if (!ggIds.length || typeof sql.query !== 'function') return covers;
+  try {
+    const rows = await sql.query(
+      `SELECT l."TruyenGgId" AS gg_id, m."Cover" AS cover
+       FROM "MangaChapterSources" l
+       JOIN "Mangas" m ON m."Id" = l."MangaId"
+       WHERE l."TruyenGgId" = ANY($1::uuid[])
+         AND m."Cover" IS NOT NULL
+         AND m."Cover" NOT LIKE '%cover-placeholder%'
+         AND (m."Cover" LIKE '%mangadex.org%' OR m."Cover" LIKE '%mangadex.network%')`,
+      [ggIds]
+    );
+    for (const row of rows || []) {
+      if (row.gg_id && row.cover) covers.set(String(row.gg_id), String(row.cover));
+    }
+  } catch { /* Optional cover upgrade when database is available. */ }
+  return covers;
 }
 
 export async function searchCatalog(params: CatalogFilters, forceRefresh = false): Promise<CatalogPage> {
@@ -162,7 +183,12 @@ export async function searchCatalog(params: CatalogFilters, forceRefresh = false
     if (forceRefresh && !result.items.length && !params.q && !params.author) throw new Error('Upstream refresh returned no stories');
     return result;
   }, forceRefresh);
-  const visibleItems = result.items.filter(item => item.source !== 'truyengg' || item.chapters.length > 0);
+  const rawVisible = result.items.filter(item => item.source !== 'truyengg' || item.chapters.length > 0);
+  const ggIds = rawVisible.filter(item => item.source === 'truyengg').map(item => item.id);
+  const mdCovers = await linkedMangaDexCovers(ggIds);
+  const visibleItems = mdCovers.size
+    ? rawVisible.map(item => (item.source === 'truyengg' && mdCovers.has(item.id) ? { ...item, cover: mdCovers.get(item.id)! } : item))
+    : rawVisible;
   if (params.language === 'en') return { ...result, items: visibleItems };
   const ids = visibleItems.filter(item => item.source !== 'truyengg').map(item => item.id);
   if (!ids.length) return { ...result, items: visibleItems };
@@ -191,7 +217,7 @@ export async function searchCatalog(params: CatalogFilters, forceRefresh = false
 async function loadUniqueCatalog(params: CatalogFilters): Promise<CatalogPage> {
   const { page, pageSize, offset } = catalogPagination(params.page, params.pageSize);
   const { page: _page, pageSize: _size, ...criteria } = params;
-  const key = 'catalog:unique:v2:' + JSON.stringify(criteria);
+  const key = 'catalog:unique:v3:' + JSON.stringify(criteria);
   const previous = catalogRequests.get(key);
   const request = (async () => {
     await previous?.catch(() => undefined);
@@ -321,9 +347,12 @@ export async function getMangaDetail(id: string): Promise<MangaCard | null> {
     // A TruyenGG outage must not turn the whole story page into an SSR 500.
   }
   if (gg) {
-    await rememberManga(gg.manga);
-    await cacheSet(cacheKey, gg.manga, 300);
-    return gg.manga;
+    const mdCovers = await linkedMangaDexCovers([gg.manga.id]);
+    const preferredCover = mdCovers.get(gg.manga.id);
+    const manga = preferredCover ? { ...gg.manga, cover: preferredCover } : gg.manga;
+    await rememberManga(manga);
+    await cacheSet(cacheKey, manga, 300);
+    return manga;
   }
   try {
     const data = await mangaDexGet('/manga/' + encodeURIComponent(id) + '?includes[]=cover_art&includes[]=author&includes[]=artist');
