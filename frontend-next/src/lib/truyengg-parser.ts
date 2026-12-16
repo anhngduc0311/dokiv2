@@ -84,11 +84,10 @@ export function parseGgGrid(html: string, currentPage = 1, defaultCountry = 'ja'
     card.status = /Hoàn thành/i.test(block.find('.more-info .info').first().text()) ? 'completed' : 'ongoing';
     setTaxonomy(card, defaultCountry);
     const chap = block.find('.last_chapter a').first(); const chapPath = ggPath(chap.attr('href') || '', 'chapter');
-    if (chapPath) {
-      card.chapters = [chapterLink(chapPath, chap.text().trim(), card.id, card.updatedAt)];
-      refs.push({ id: card.chapters[0].id, kind: 'chapter', path: chapPath, mangaId: card.id });
-      card.totalChapters = card.chaptersCount = card.chapters[0].number;
-    }
+    if (!chapPath) return;
+    card.chapters = [chapterLink(chapPath, chap.text().trim(), card.id, card.updatedAt)];
+    refs.push({ id: card.chapters[0].id, kind: 'chapter', path: chapPath, mangaId: card.id });
+    card.totalChapters = card.chaptersCount = card.chapters[0].number;
     refs.push({ id: card.id, kind: 'manga', path, mangaId: card.id }); items.push(card);
   });
   const pages = $('.page_redirect a[href]').map((_, a) => Number($(a).attr('href')?.match(/trang-(\d+)\.html/)?.[1] || 0)).get();

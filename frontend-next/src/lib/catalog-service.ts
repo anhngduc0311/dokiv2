@@ -162,9 +162,10 @@ export async function searchCatalog(params: CatalogFilters, forceRefresh = false
     if (forceRefresh && !result.items.length && !params.q && !params.author) throw new Error('Upstream refresh returned no stories');
     return result;
   }, forceRefresh);
-  if (params.language === 'en') return result;
-  const ids = result.items.filter(item => item.source !== 'truyengg').map(item => item.id);
-  if (!ids.length) return result;
+  const visibleItems = result.items.filter(item => item.source !== 'truyengg' || item.chapters.length > 0);
+  if (params.language === 'en') return { ...result, items: visibleItems };
+  const ids = visibleItems.filter(item => item.source !== 'truyengg').map(item => item.id);
+  if (!ids.length) return { ...result, items: visibleItems };
   if (forceRefresh) {
     // Workers refresh already matched or verified sources; card requests never crawl per story.
     const linked = await sql.query('SELECT "MangaId" FROM "MangaChapterSources" WHERE "MangaId" = ANY($1::uuid[])', [ids]).catch(() => []);
@@ -179,7 +180,7 @@ export async function searchCatalog(params: CatalogFilters, forceRefresh = false
   }
   // Overlay after reading the page cache so opening a story also updates cached cards.
   const feeds = await cacheReadMany<ChapterCard[]>(ids.map(mergedChapterCacheKey));
-  return { ...result, items: result.items.map(item => {
+  return { ...result, items: visibleItems.map(item => {
     const feed = feeds.get(mergedChapterCacheKey(item.id))?.value;
     if (!feed?.length) return item;
     const chapters = readerNavigation(feed);
@@ -201,7 +202,8 @@ async function loadUniqueCatalog(params: CatalogFilters): Promise<CatalogPage> {
     // Build one shared prefix before slicing pages, so duplicates cannot cross page boundaries.
     while (!state.exhausted && state.items.length < offset + pageSize) {
       const batch = await searchRawCatalog({ ...criteria, page: state.nextPage, pageSize: 50 });
-      state.items = deduplicateCatalogItems([...state.items, ...batch.items]);
+      const readable = batch.items.filter(item => item.source !== 'truyengg' || item.chapters.length > 0);
+      state.items = deduplicateCatalogItems([...state.items, ...readable]);
       state.consumed += batch.items.length;
       state.total = batch.total;
       state.nextPage++;

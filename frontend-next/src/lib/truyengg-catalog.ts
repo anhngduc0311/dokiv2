@@ -232,7 +232,7 @@ async function enrichGgChapters(items: MangaCard[]): Promise<MangaCard[]> {
         .slice(0, 3);
     }));
   }
-  return items;
+  return items.filter(manga => manga.chapters.length > 0);
 }
 
 export async function getGgDetail(id: string): Promise<{ manga: MangaCard; chapters: ChapterCard[]; refs: GgReference[] } | null> {
