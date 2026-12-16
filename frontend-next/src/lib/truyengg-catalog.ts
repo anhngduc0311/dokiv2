@@ -59,7 +59,7 @@ async function ggHtml(path: string, search?: string, validate?: (html: string) =
       });
       if (res.status === 429) {
         // A rate limit on the search endpoint must not pause chapter GETs.
-        if (search === undefined) ggRateLimitedUntil = Date.now() + 45_000;
+        if (search === undefined && !isRotatingProxyEnabled()) ggRateLimitedUntil = Date.now() + 45_000;
         rateLimited = true;
       }
       if (res.ok) html = await res.text();
@@ -67,16 +67,19 @@ async function ggHtml(path: string, search?: string, validate?: (html: string) =
       // Fall through to rotating proxy / translate fallback.
     }
 
-    if (!rateLimited && isBlockedGgHtml(html) && isRotatingProxyEnabled()) {
+    if (!isUsable(html) && isRotatingProxyEnabled()) {
       try {
         const proxied = await fetchViaRotatingProxy(GG_ORIGIN + path, {
           method: search === undefined ? 'GET' : 'POST',
           headers: reqHeaders,
           body: reqBody,
-          timeoutMs: 8000,
-          shouldRotate: r => !r.ok || isBlockedGgHtml(r.text()),
+          timeoutMs: 10_000,
+          shouldRotate: r => !r.ok || !isUsable(r.text()),
         });
-        if (proxied.ok) html = proxied.text();
+        if (proxied.ok) {
+          html = proxied.text();
+          if (isUsable(html)) rateLimited = false;
+        }
       } catch {
         // Fall through to translate fallback.
       }
@@ -116,7 +119,8 @@ async function ggHtml(path: string, search?: string, validate?: (html: string) =
       blockedUntil.set(key, Date.now() + (translateRateLimited ? 10_000 : 45_000));
       throw new TruyenGgUnavailableError();
     }
-    await cacheSet(key, html, 300, 7 * 86400);
+    const ttl = /-chap-[\d.-]+\.html$/.test(path) ? 21_600 : path.startsWith('/truyen-tranh/') ? 1_800 : 300;
+    await cacheSet(key, html, ttl, 7 * 86400);
     return html;
   })().catch(error => {
     if (cached) return cached.value;
@@ -222,8 +226,8 @@ export async function ggWindow(filters: GgFilters, offset: number, limit: number
 
 async function enrichGgChapters(items: MangaCard[]): Promise<MangaCard[]> {
   // Grid cards only contain one chapter; details provide real links and dates for all three.
-  for (let offset = 0; offset < items.length; offset += 5) {
-    await Promise.allSettled(items.slice(offset, offset + 5).map(async manga => {
+  for (let offset = 0; offset < items.length; offset += 2) {
+    await Promise.allSettled(items.slice(offset, offset + 2).map(async manga => {
       const detail = await getGgDetail(manga.id);
       if (!detail) return;
       manga.totalChapters = manga.chaptersCount = detail.chapters.length;
