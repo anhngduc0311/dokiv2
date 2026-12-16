@@ -34,9 +34,9 @@ const SPEED_PPS: Record<number, number> = {
   4: 220
 };
 
-type ReaderProps = { initialData: ReaderData | null; chapterId?: string; initialError?: string; sourceUrl?: string };
+type ReaderProps = { initialData: ReaderData | null; chapterId?: string; initialError?: string; sourceUrl?: string; sourceLabel?: string };
 
-function ReaderContent({ initialData, chapterId = '', initialError = '', sourceUrl }: ReaderProps) {
+function ReaderContent({ initialData, chapterId = '', initialError = '', sourceUrl, sourceLabel }: ReaderProps) {
   const pathname = usePathname();
   const store = useStore();
 
@@ -655,7 +655,7 @@ function ReaderContent({ initialData, chapterId = '', initialError = '', sourceU
           <button className="primary" onClick={loadChapter}>
             Thử lại
           </button>
-          {sourceUrl && <a href={sourceUrl} target="_blank" rel="noopener noreferrer">Mở chương trên TruyenGG</a>}
+          {sourceUrl && <a href={sourceUrl} target="_blank" rel="noopener noreferrer">Mở chương trên {sourceLabel}</a>}
           <Link href="/">Về trang chủ</Link>
         </div>
       )}

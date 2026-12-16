@@ -13,6 +13,7 @@ node_modules/
 # Next.js & build outputs
 .next/
 **/.next/
+/frontend-next/.next-local-prev-*/
 out/
 **/out/
 build/
@@ -31,6 +32,7 @@ release-*/
 *.7z
 
 # Environment & secrets
+.dokiv2-data/
 .env
 .env.*
 .env*.local

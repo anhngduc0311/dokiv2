@@ -164,12 +164,15 @@ async function main() {
   const secrets = getSecrets();
   const googleConfig = path.join(root, 'dokitruyen-google-client-id.txt');
   const googleClientId = fs.existsSync(googleConfig) ? fs.readFileSync(googleConfig, 'utf8').trim() : '';
+  const mangaDexConfig = path.join(root, 'dokitruyen-mangadex-proxy-url.txt');
+  const mangaDexProxyUrl = fs.existsSync(mangaDexConfig) ? fs.readFileSync(mangaDexConfig, 'utf8').trim() : '';
   const env = {
     ...process.env,
     NEXT_TELEMETRY_DISABLED: '1',
     NEXT_PUBLIC_SITE_URL: appUrl,
     NEXT_PUBLIC_APP_URL: appUrl,
     GOOGLE_CLIENT_ID: googleClientId || process.env.GOOGLE_CLIENT_ID || '',
+    MANGADEX_PROXY_URL: mangaDexProxyUrl || process.env.MANGADEX_PROXY_URL || '',
     DATABASE_DRIVER: 'postgres',
     DATABASE_URL: `postgresql://dokitruyen:${secrets.database}@127.0.0.1:${dbPort}/postgres`,
     JWT_KEY: secrets.jwt,

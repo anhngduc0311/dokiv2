@@ -4,6 +4,20 @@ import { fetchViaRotatingProxy, isRotatingProxyEnabled } from './rotating-proxy'
 
 const API = 'https://api.mangadex.org';
 const SOURCE_HEADERS = { Accept: 'application/json', 'User-Agent': 'DokiTruyen/1.0 (+https://dokitruyen.com)' };
+const cooldownMs = 15_000;
+let unavailableUntil = 0;
+
+export class MangaDexUnavailableError extends Error {
+  constructor(cause?: unknown) {
+    super('MangaDex tạm thời không phản hồi. Vui lòng thử lại sau.', { cause });
+  }
+}
+
+class MangaDexHttpError extends Error {
+  constructor(readonly status: number) {
+    super(`Nguồn truyện tạm thời không phản hồi. Vui lòng thử lại. (MangaDex HTTP ${status})`);
+  }
+}
 function sourceApi() {
   const proxy = process.env.MANGADEX_PROXY_URL?.trim().replace(/\/$/, '');
   return proxy ? proxy + '/api' : API;
@@ -62,7 +76,7 @@ function mangaDexHttps(path: string): Promise<any> {
     }, response => {
       if (response.statusCode !== 200) {
         response.resume();
-        reject(new Error('Nguồn truyện tạm thời không phản hồi. Vui lòng thử lại.'));
+        reject(new MangaDexHttpError(response.statusCode ?? 502));
         return;
       }
       const chunks: Buffer[] = [];
@@ -99,6 +113,7 @@ async function mangaDexViaRotatingProxy(path: string): Promise<any> {
 }
 
 export async function mangaDexGet(path: string): Promise<any> {
+  if (Date.now() < unavailableUntil) throw new MangaDexUnavailableError();
   let response: Response;
   try {
     response = await fetch(sourceApi() + path, {
@@ -111,8 +126,13 @@ export async function mangaDexGet(path: string): Promise<any> {
     try {
       return await mangaDexHttps(path);
     } catch (httpsError) {
-      if (isRotatingProxyEnabled()) return mangaDexViaRotatingProxy(path);
-      throw httpsError;
+      if (httpsError instanceof MangaDexHttpError && httpsError.status < 500) throw httpsError;
+      if (isRotatingProxyEnabled()) {
+        try { return await mangaDexViaRotatingProxy(path); }
+        catch { /* The configured source routes are unavailable. */ }
+      }
+      unavailableUntil = Date.now() + cooldownMs;
+      throw new MangaDexUnavailableError(httpsError);
     }
   }
   if (!response.ok) {

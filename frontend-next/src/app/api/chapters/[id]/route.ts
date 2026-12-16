@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { getChapterReader } from '@/lib/catalog-service';
 import { ReaderSourceError } from '@/lib/mangadex-reader';
 import { logReaderSourceFailure } from '@/lib/reader-logging';
+import { MangaDexUnavailableError } from '@/lib/mangadex-catalog';
+import { TruyenGgUnavailableError } from '@/lib/truyengg-catalog';
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -11,6 +13,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     return NextResponse.json(data);
   } catch (error) {
     logReaderSourceFailure(id, error);
+    if (error instanceof MangaDexUnavailableError || error instanceof TruyenGgUnavailableError) {
+      const source = error instanceof MangaDexUnavailableError ? 'MangaDex' : 'TruyenGG';
+      return NextResponse.json({ message: `${source} tạm thời không phản hồi. Vui lòng thử lại sau.` }, {
+        status: 503, headers: { 'Cache-Control': 'no-store', 'Retry-After': '15' },
+      });
+    }
     return NextResponse.json({
       message: error instanceof ReaderSourceError ? error.message : 'Chưa tải được chương. Vui lòng thử lại.'
     }, { status: 502 });

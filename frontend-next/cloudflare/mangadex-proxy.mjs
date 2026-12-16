@@ -30,17 +30,20 @@ export default {
           'User-Agent': 'DokiTruyen/1.0 (+https://dokitruyen.com)',
           ...(image ? { Referer: 'https://mangadex.org/' } : {}),
         },
-        cf: { cacheTtl: image ? 86400 : 30, cacheEverything: true },
+        cf: { cacheTtlByStatus: { '200-299': image ? 86400 : 30, '300-599': -1 }, cacheEverything: true },
       });
       if (response.status >= 300 && response.status < 400) return Response.json({ message: 'Unexpected upstream redirect' }, { status: 502 });
-      return new Response(response.body, {
-        status: response.status,
-        headers: {
-          'Content-Type': response.headers.get('Content-Type') || (image ? 'application/octet-stream' : 'application/json'),
-          'Cache-Control': response.ok ? (image ? 'public, max-age=86400' : 'public, max-age=30') : 'no-store',
-          'X-Content-Type-Options': 'nosniff',
-        },
+      if (image && response.ok && !response.headers.get('Content-Type')?.toLowerCase().startsWith('image/')) {
+        return Response.json({ message: 'Unexpected image response' }, { status: 502, headers: { 'Cache-Control': 'no-store' } });
+      }
+      const headers = new Headers({
+        'Content-Type': response.headers.get('Content-Type') || (image ? 'application/octet-stream' : 'application/json'),
+        'Cache-Control': response.ok ? (image ? 'public, max-age=86400' : 'public, max-age=30') : 'no-store',
+        'X-Content-Type-Options': 'nosniff',
       });
+      const retryAfter = response.headers.get('Retry-After');
+      if (retryAfter) headers.set('Retry-After', retryAfter);
+      return new Response(response.body, { status: response.status, headers });
     } catch {
       return Response.json({ message: 'Source temporarily unavailable' }, { status: 502, headers: { 'Cache-Control': 'no-store' } });
     }

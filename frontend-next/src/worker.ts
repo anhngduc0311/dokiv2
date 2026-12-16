@@ -22,6 +22,7 @@ async function main() {
       if (!(await cacheRead(key))?.fresh) await enqueueJob(key, 'catalog.refresh', params);
     }
     const deadline = Date.now() + (process.argv.includes('--warm') ? 12 * 60000 : 45000);
+    let failedRefreshes = 0;
     while (Date.now() < deadline) {
       const job = await claimJob();
       if (!job) break;
@@ -34,9 +35,10 @@ async function main() {
         console.log('Catalog refreshed:', params.page || 1, params.sort || 'latest', result.items.length);
       } catch (error) {
         await finishJob(job, error);
-        console.error('Catalog refresh failed; retry scheduled.');
+        failedRefreshes++;
       }
     }
+    if (failedRefreshes) console.warn('Catalog refresh failures this run:', failedRefreshes);
     const rows = await sql`SELECT "Status", count(*)::int AS count FROM "BackgroundJobs" GROUP BY "Status"`;
     console.log('Queue:', JSON.stringify(rows));
   } finally { await releaseWorker(token); }

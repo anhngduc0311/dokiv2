@@ -32,6 +32,7 @@ const page=load('app/chuong/[id]/page.tsx',{
  'react/jsx-runtime':require('react/jsx-runtime'),'react':{cache:fn=>fn},'next/link':{default:'link'},'next/navigation':{notFound:()=>{throw Error('not-found')}},
  './client':{default:'reader-client'},'@/lib/seo-data':{loadReader:async()=>{if(sourceFailure)throw Error('socket hang up');return missing?null:ready}},
  '@/lib/reader-logging':{logReaderSourceFailure:()=>{}},'@/lib/source-references':{findGgReference:async()=>null},'@/lib/truyengg-parser':{GG_ORIGIN:'https://example.test'},
+ '@/lib/mangadex-catalog':{MangaDexUnavailableError:class extends Error {}},
  '@/lib/seo':{pageMetadata:title=>({title}),absoluteUrl:path=>'https://dokitruyen.com'+path,breadcrumbSchema:()=>({})},'@/components/seo/json-ld':{JsonLd:'json-ld'}
 });
 const log=console.error;let failed,metadata;
@@ -107,7 +108,8 @@ try {
   assert.equal(ggCalls.get('/chapter/cold'), beforeLimit + 1, 'HTTP 429 must not trigger another path to the same chapter');
   assert.deepEqual((await gg.getGgReader('warm')).pages, ready.pages, 'A source-wide rate limit must still serve earlier chapters');
 
-  const { logReaderSourceFailure } = load('lib/reader-logging.ts', { './truyengg-catalog': gg });
+  class MangaDexUnavailableError extends Error {}
+  const { logReaderSourceFailure } = load('lib/reader-logging.ts', { './truyengg-catalog': gg, './mangadex-catalog': { MangaDexUnavailableError } });
   const warnings = [];
   const errors = [];
   console.warn = (...args) => warnings.push(args);
@@ -121,6 +123,9 @@ try {
   now += 60_000;
   logReaderSourceFailure('warm', ggError);
   assert.equal(warnings.length, 2, 'A continuing outage must remain observable');
+  logReaderSourceFailure('md', new MangaDexUnavailableError());
+  logReaderSourceFailure('md-2', new MangaDexUnavailableError());
+  assert.equal(warnings.length, 3, 'MangaDex warnings must use a separate cooldown');
 } finally {
   Date.now = originalNow;
   globalThis.fetch = originalFetch;

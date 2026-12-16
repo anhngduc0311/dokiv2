@@ -6,16 +6,17 @@ import { loadReader } from '@/lib/seo-data';
 import { logReaderSourceFailure } from '@/lib/reader-logging';
 import { findGgReference } from '@/lib/source-references';
 import { GG_ORIGIN } from '@/lib/truyengg-parser';
+import { MangaDexUnavailableError } from '@/lib/mangadex-catalog';
 import { pageMetadata, absoluteUrl, breadcrumbSchema } from '@/lib/seo';
 import { JsonLd } from '@/components/seo/json-ld';
 
 export const dynamic = 'force-dynamic';
 type Props = { params: Promise<{ id: string }> };
 const readerPageData = cache(async (id: string) => {
-  try { return { data: await loadReader(id), unavailable: false }; }
+  try { return { data: await loadReader(id), unavailable: false, mangaDexUnavailable: false }; }
   catch (error) {
     logReaderSourceFailure(id, error);
-    return { data: null, unavailable: true };
+    return { data: null, unavailable: true, mangaDexUnavailable: error instanceof MangaDexUnavailableError };
   }
 });
 export async function generateMetadata({ params }: Props) {
@@ -30,15 +31,19 @@ export async function generateMetadata({ params }: Props) {
 }
 export default async function ChapterPage({ params }: Props) {
   const { id } = await params;
-  const { data, unavailable } = await readerPageData(id);
+  const { data, unavailable, mangaDexUnavailable } = await readerPageData(id);
   if (unavailable) {
     const reference = await findGgReference(id, 'chapter');
+    const mangaDexChapter = mangaDexUnavailable && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
+    const sourceUrl = reference ? new URL(reference.path, GG_ORIGIN).href
+      : mangaDexChapter ? `https://mangadex.org/chapter/${id}` : undefined;
     return <ReaderClient
       key={id}
       chapterId={id}
       initialData={null}
-      initialError="Nguồn truyện tạm thời không phản hồi. Vui lòng thử lại."
-      sourceUrl={reference ? new URL(reference.path, GG_ORIGIN).href : undefined}
+      initialError={mangaDexUnavailable ? 'MangaDex tạm thời không phản hồi. Vui lòng thử lại.' : 'Nguồn truyện tạm thời không phản hồi. Vui lòng thử lại.'}
+      sourceUrl={sourceUrl}
+      sourceLabel={reference ? 'TruyenGG' : 'MangaDex'}
     />;
   }
   if (!data) notFound();
