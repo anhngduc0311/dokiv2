@@ -153,7 +153,7 @@ const catalogRequests = new Map<string, Promise<CatalogPage>>();
 export function catalogPageKey(params: CatalogFilters): string {
   const pagination = catalogPagination(params.page, params.pageSize);
   const normalized = { ...params, page: pagination.page, pageSize: pagination.pageSize };
-  return 'catalog:page:v1:' + JSON.stringify(Object.fromEntries(Object.entries(normalized).sort(([a], [b]) => a.localeCompare(b))));
+  return 'catalog:page:v2:' + JSON.stringify(Object.fromEntries(Object.entries(normalized).sort(([a], [b]) => a.localeCompare(b))));
 }
 
 export async function searchCatalog(params: CatalogFilters, forceRefresh = false): Promise<CatalogPage> {
@@ -191,7 +191,7 @@ export async function searchCatalog(params: CatalogFilters, forceRefresh = false
 async function loadUniqueCatalog(params: CatalogFilters): Promise<CatalogPage> {
   const { page, pageSize, offset } = catalogPagination(params.page, params.pageSize);
   const { page: _page, pageSize: _size, ...criteria } = params;
-  const key = 'catalog:unique:v1:' + JSON.stringify(criteria);
+  const key = 'catalog:unique:v2:' + JSON.stringify(criteria);
   const previous = catalogRequests.get(key);
   const request = (async () => {
     await previous?.catch(() => undefined);
@@ -227,7 +227,7 @@ async function searchRawCatalog(params: CatalogFilters): Promise<CatalogPage> {
     language: params.language === 'en' ? 'en' : 'vi',
     page: pagination.page, pageSize: pagination.pageSize
   };
-  const cacheKey = 'catalog:browse:multi:v5:' + JSON.stringify(filters);
+  const cacheKey = 'catalog:browse:multi:v6:' + JSON.stringify(filters);
   const cached = await cacheGet<CatalogPage>(cacheKey);
   if (cached) return cached;
   let remoteGenre = filters.genre;
