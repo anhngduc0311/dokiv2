@@ -47,11 +47,16 @@ export async function POST(req: Request) {
   const newHash = await hashPassword(newPassword);
   const newVersion = Number(rows[0].PasswordVersion || 0) + 1;
 
-  await sql`
+  const [updated] = await sql`
     UPDATE "Users"
     SET "PasswordHash" = ${newHash}, "PasswordVersion" = ${newVersion}
-    WHERE "Id" = ${user.id};
+    WHERE "Id" = ${user.id} AND "PasswordHash" = ${currentHash}
+      AND COALESCE("PasswordVersion", 0) = ${newVersion - 1} AND NOT "IsBanned"
+    RETURNING "Id";
   `;
+  if (!updated) {
+    return NextResponse.json({ message: 'Tài khoản vừa thay đổi. Hãy đăng nhập lại rồi thử lại.' }, { status: 409 });
+  }
 
   const session = createSession({
     id: user.id,

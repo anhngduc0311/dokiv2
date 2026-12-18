@@ -12,7 +12,9 @@ export async function POST(req: NextRequest) {
   const clientId = googleClientId();
   if (!clientId) return NextResponse.json({ message: 'Đăng nhập Google chưa được cấu hình.' }, { status: 503 });
   const nonce = req.cookies.get(googleNonceCookie)?.value;
-  if (!nonce || req.headers.get('origin') !== SITE_URL) {
+  const origin = req.headers.get('origin');
+  const extraOrigins = (process.env.GOOGLE_ALLOWED_ORIGINS || '').split(',').map(value => value.trim());
+  if (!nonce || !origin || (origin !== SITE_URL && !extraOrigins.includes(origin))) {
     return NextResponse.json({ message: 'Phiên đăng nhập Google đã hết hạn. Hãy tải lại trang.' }, { status: 403 });
   }
 
@@ -56,9 +58,23 @@ export async function POST(req: NextRequest) {
     }
 
     if (user.IsBanned) return NextResponse.json({ message: 'Tài khoản của bạn đã bị tạm khóa.' }, { status: 403 });
+
+    const adminEmail = process.env.GOOGLE_ADMIN_EMAIL?.trim().toLowerCase();
+    if (email === adminEmail && email.endsWith('@gmail.com')) {
+      [user] = await sql`UPDATE "Users"
+        SET "Role" = CASE WHEN "Role" = 'superadmin' THEN 'superadmin' ELSE 'admin' END,
+            "PasswordVersion" = COALESCE("PasswordVersion", 0) +
+              CASE WHEN "Role" NOT IN ('admin', 'superadmin') OR COALESCE("PasswordHash", '') <> '' THEN 1 ELSE 0 END,
+            "PasswordHash" = ''
+        WHERE "Id" = ${user.Id} AND "GoogleSubject" = ${subject} AND "Email" = ${email} AND NOT "IsBanned"
+        RETURNING *`;
+      if (!user) return NextResponse.json({ message: 'Không thể cấp quyền quản trị cho tài khoản này.' }, { status: 403 });
+    }
+
     const response = NextResponse.json(createSession({
       id: user.Id, email: user.Email, name: user.Name, role: user.Role,
       coins: Number(user.Coins || 0), passwordHash: user.PasswordHash,
+      passwordVersion: Number(user.PasswordVersion ?? 0),
     }), { headers: { 'Cache-Control': 'no-store' } });
     response.cookies.set(googleNonceCookie, '', { ...googleNonceOptions, maxAge: 0 });
     return response;

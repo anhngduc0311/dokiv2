@@ -188,12 +188,12 @@ export async function ensureDbInitialized() {
 
     // 2. Ensure default administrator user
     const adminEmail = (process.env.ADMIN_EMAIL || 'admin@dokitruyen.com').trim().toLowerCase();
-    const adminPassword = process.env.ADMIN_PASSWORD || 'Admin@DokiTruyen2026!';
+    const adminPassword = process.env.ADMIN_PASSWORD;
     const existingAdmin = await sql`
       SELECT "Id" FROM "Users" WHERE "Email" = ${adminEmail} OR "Role" = 'admin' OR "Role" = 'superadmin' LIMIT 1;
     `;
 
-    if (!existingAdmin || existingAdmin.length === 0) {
+    if (adminPassword && (!existingAdmin || existingAdmin.length === 0)) {
       const hash = await bcrypt.hash(adminPassword, 10);
       const adminId = uuidv4();
       await sql`

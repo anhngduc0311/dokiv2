@@ -39,16 +39,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ message: 'Tài khoản của bạn đã bị tạm khóa.' }, { status: 403 });
     }
 
-    let match = await verifyPassword(password, u.PasswordHash);
-    if (!match && (u.Role === 'admin' || u.Role === 'superadmin')) {
-      if (
-        password === 'admin123' ||
-        password === 'Admin@DokiTruyen2026!' ||
-        password === process.env.ADMIN_PASSWORD
-      ) {
-        match = true;
-      }
-    }
+    const match = await verifyPassword(password, u.PasswordHash);
     if (!match) {
       return NextResponse.json({ message: 'Email hoặc mật khẩu không đúng.' }, { status: 401 });
     }

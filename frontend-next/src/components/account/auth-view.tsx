@@ -155,6 +155,7 @@ export function AuthView({ isRegister = false }: AuthViewProps) {
         {googleConfig && <>
           <div className="google-auth-section">
             <div id="google-btn-container" className="gsi-slot" />
+            <Link href="/quyen-rieng-tu">Dữ liệu dùng khi đăng nhập bằng Google</Link>
           </div>
           <div className="auth-divider">
             <span>hoặc sử dụng email</span>

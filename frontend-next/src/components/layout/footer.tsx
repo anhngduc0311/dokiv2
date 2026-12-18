@@ -55,6 +55,7 @@ export function Footer() {
             hợp từ các nguồn mở trên internet.
           </p>
           <div className="footer-links">
+            <Link href="/quyen-rieng-tu">Chính sách quyền riêng tư</Link>
             <a href="https://mangadex.org" target="_blank" rel="noopener noreferrer">
               MangaDex ↗
             </a>
